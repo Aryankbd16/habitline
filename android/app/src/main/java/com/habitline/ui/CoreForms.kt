@@ -178,6 +178,9 @@ internal fun MainActivity.profileScreen(): ScreenRenderer {
     binding.portableExport.setOnClickListener { backupFiles.chooseExport() }
     binding.portableImport.setOnClickListener { backupFiles.chooseImport() }
     binding.portableRecovery.setOnClickListener { backupFiles.chooseRecovery() }
+    binding.localPairing.setOnClickListener {
+        startActivity(android.content.Intent(this, com.habitline.pairing.PairingActivity::class.java))
+    }
     var displayed: LocalSettings? = null
     var bindingValues = false
     fun saveDraft() {

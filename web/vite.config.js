@@ -1,11 +1,42 @@
 import { defineConfig } from 'vite'
+import basicSsl from '@vitejs/plugin-basic-ssl'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
-import basicSsl from '@vitejs/plugin-basic-ssl'
+import pairingNetwork from '../server/pairing-network.cjs'
+
+const apiTarget = new URL(process.env.HABITLINE_API_TARGET || 'http://127.0.0.1:3001')
+if (!pairingNetwork.localAuthority(apiTarget.host) || !['http:', 'https:'].includes(apiTarget.protocol) ||
+  apiTarget.username || apiTarget.password || apiTarget.pathname !== '/' || apiTarget.search || apiTarget.hash) {
+  throw new Error('Habitline browser API target must be a loopback origin')
+}
+
+const localBrowserOnly = {
+  name: 'habitline-loopback-browser',
+  configureServer(server) { server.middlewares.use(checkLocalBrowser) },
+  configurePreviewServer(server) { server.middlewares.use(checkLocalBrowser) },
+}
+
+function checkLocalBrowser(req, res, next) {
+  const authority = req.headers[':authority']
+  const host = req.headers.host || authority
+  const origin = req.headers.origin
+  const scheme = req.socket.encrypted ? 'https' : 'http'
+  if (!pairingNetwork.loopback(req.socket.remoteAddress) || !pairingNetwork.localAuthority(host) ||
+    (authority && req.headers.host && authority !== req.headers.host) ||
+    (req.url?.startsWith('/api') && origin && origin !== scheme + '://' + host)) {
+    res.statusCode = 403
+    res.end('Open Habitline on this laptop.')
+    return
+  }
+  // The upstream API receives HTTP/1.1 and must see the same validated authority.
+  req.headers.host = host
+  next()
+}
 
 export default defineConfig({
   plugins: [
+    localBrowserOnly,
     react(),
     tailwindcss(),
     basicSsl(),
@@ -34,12 +65,12 @@ export default defineConfig({
       }
     })
   ],
-  preview: { proxy: { '/api': process.env.HABITLINE_API_TARGET || 'http://127.0.0.1:3001' } },
+  preview: { host: '127.0.0.1', proxy: { '/api': apiTarget.origin } },
   server: {
-    host: true,
+    host: '127.0.0.1',
     https: true,
     proxy: {
-      '/api': process.env.HABITLINE_API_TARGET || 'http://127.0.0.1:3001',
+      '/api': apiTarget.origin,
     },
   }
 })

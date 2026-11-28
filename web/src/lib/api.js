@@ -1,7 +1,8 @@
 export const API_BASE = import.meta.env.VITE_API_URL || '/api'
 
-export async function api(path, { method = 'GET', body } = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
+export async function api(path, { method = 'GET', body, sameOrigin = false } = {}) {
+  const base = sameOrigin ? '/api' : API_BASE
+  const response = await fetch(`${base}${path}`, {
     method,
     headers: { 'X-Habitline-Request': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,

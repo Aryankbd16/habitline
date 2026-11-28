@@ -61,7 +61,6 @@ db.transaction(() => {
 })()
 
 const app = express()
-app.use(express.json({ limit: '2mb' }))
 
 const id = randomUUID
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -94,7 +93,11 @@ function beginSession(req, res, userId) {
   res.cookie(cookie, token, { ...cookieOptions, maxAge: sessionAge })
 }
 
+const { localAuthority, loopback } = require('./pairing-network.cjs')
 app.use('/api', (req, res, next) => {
+  if (!loopback(req.socket.remoteAddress) || !localAuthority(req.headers.host)) {
+    return res.status(403).json({ error: 'Open Habitline on this laptop.' })
+  }
   res.set('Cache-Control', 'no-store')
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('X-Habitline-Request') !== '1') {
     return res.status(403).json({ error: 'Request could not be verified.' })
@@ -124,6 +127,8 @@ const requireUser = (req, res, next) => {
   req.userId = session.user_id
   next()
 }
+const pairing = require('./pairing.cjs').installPairing(app, db, dataDir, requireUser)
+app.use(express.json({ limit: '2mb' }))
 const getUser = (userId) => userOut(db.prepare('SELECT * FROM users WHERE id = ?').get(userId))
 app.get('/api/health', (_req, res) => res.json({ ok: true }))
 app.post('/api/auth/signup', async (req, res) => {
@@ -366,4 +371,9 @@ app.use((error, _req, res, _next) => {
 })
 
 const port = Number(process.env.PORT || 3001)
-const server = app.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Habitline SQLite API running on http://localhost:${server.address().port}\nDatabase: ${databasePath}`))
+const server = app.listen(port, '127.0.0.1', () => console.log(`Habitline SQLite API running on http://localhost:${server.address().port}\nDatabase: ${databasePath}`))
+server.once('close', () => pairing.close())
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+  pairing.close()
+  server.close(() => { db.close(); process.exitCode = 0 })
+})

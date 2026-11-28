@@ -170,5 +170,14 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/local_pairing"
+            style="@style/Habitline.Button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:minHeight="48dp"
+            android:text="@string/pair_title" />
+
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

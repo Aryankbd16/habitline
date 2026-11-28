@@ -12,8 +12,8 @@ android {
         applicationId = "com.habitline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.5-backup"
+        versionCode = 7
+        versionName = "1.6-pairing"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -60,4 +60,7 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("com.google.code.gson:gson:2.11.0")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.4")
 }

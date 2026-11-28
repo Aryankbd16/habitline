@@ -47,7 +47,43 @@ adb shell wm size 1080x1920
 adb shell wm density 360
 adb shell settings put system screen_off_timeout 1800000
 adb shell settings put secure show_ime_with_hard_keyboard 0
-trap 'adb logcat -d -b crash > "android/emulator-crash-$api.log" 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
+pairing_pid=''
+pairing_ports=()
+pairing_args=()
+cleanup() {
+  for port in "${pairing_ports[@]}"; do adb reverse --remove "tcp:$port" >/dev/null 2>&1 || true; done
+  if [[ -n "$pairing_pid" ]]; then kill "$pairing_pid" 2>/dev/null || true; fi
+  adb logcat -d -b crash > "android/emulator-crash-$api.log" 2>&1 || true
+  kill "$emulator_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+start_pairing_fixture() {
+  local fixture
+  fixture=$(mktemp -d "$RUNNER_TEMP/habitline-pairing-$api.XXXXXX")
+  node android/ci/pairing-fixture.cjs "$fixture" > "android/pairing-fixture-$api.log" 2>&1 &
+  pairing_pid=$!
+  for ((attempt=0; attempt<25; attempt++)); do
+    kill -0 "$pairing_pid" || return 1
+    [[ ! -f "$fixture/ready.json" ]] || break
+    sleep 1
+  done
+  test -s "$fixture/ready.json"
+  local facts
+  facts=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(*(d[x] for x in ("control","pairing","device","anchor","fingerprint")), sep="\n")' "$fixture/ready.json")
+  local -a details
+  mapfile -t details <<< "$facts"
+  pairing_ports=("${details[0]}" "${details[1]}" "${details[2]}")
+  for port in "${pairing_ports[@]}"; do
+    [[ "$port" =~ ^[0-9]{4,5}$ ]]
+    adb reverse "tcp:$port" "tcp:$port"
+  done
+  pairing_args=(
+    "-Pandroid.testInstrumentationRunnerArguments.pairingFixturePort=${details[0]}"
+    "-Pandroid.testInstrumentationRunnerArguments.pairingFixtureAnchor=${details[3]}"
+    "-Pandroid.testInstrumentationRunnerArguments.pairingFixtureFingerprint=${details[4]}"
+  )
+}
 
 enable_widget_binding() {
   if adb shell cmd appwidget help | grep -F 'grantbind' > /dev/null; then
@@ -70,8 +106,9 @@ if [[ "$api" == 26 ]]; then
   adb unroot
   timeout 60 adb wait-for-device
   unset ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME
-  android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest \
-    -Pandroid.testInstrumentationRunnerArguments.class=com.habitline.data.NativeCapabilitiesTest,com.habitline.backup.BackupRoomTest
+  start_pairing_fixture
+  android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest "${pairing_args[@]}" \
+    -Pandroid.testInstrumentationRunnerArguments.class=com.habitline.data.NativeCapabilitiesTest,com.habitline.backup.BackupRoomTest,com.habitline.pairing.PairingTransportTest
   exit 0
 fi
 adb install "$BASELINE_APK"
@@ -136,5 +173,6 @@ enable_widget_binding
 adb shell pm grant com.habitline android.permission.POST_NOTIFICATIONS
 # Gradle uses the same hosted debug certificate that signed both APKs.
 unset ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME
-android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest || status=1
+start_pairing_fixture
+android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest "${pairing_args[@]}" || status=1
 exit "$status"

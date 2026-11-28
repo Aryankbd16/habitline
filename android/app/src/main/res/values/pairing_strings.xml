@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pair_title">Local Wi-Fi pairing</string>
+    <string name="pair_description">Connect to Habitline on your laptop. Both devices must use the same Wi-Fi. Pairing leaves your tracker history on this device.</string>
+    <string name="pair_scan">Scan laptop QR code</string>
+    <string name="pair_scan_prompt">Scan the one-time code shown in laptop Settings</string>
+    <string name="pair_manual">Enter pairing details</string>
+    <string name="pair_ip">Laptop Wi-Fi IP address</string>
+    <string name="pair_offer">One-time pairing code from laptop Settings</string>
+    <string name="pair_verify">Fingerprint matches my laptop</string>
+    <string name="pair_check">Check connection</string>
+    <string name="pair_address">Update laptop IP address</string>
+    <string name="pair_cancel">Cancel on this phone</string>
+    <string name="pair_forget">Forget laptop on this phone</string>
+    <string name="pair_forget_confirm">Revoke this device in laptop Settings before pairing again. Forgetting the laptop here removes the local credentials and keeps your tracker data.</string>
+    <string name="pair_camera_denied">Camera access is unavailable. You can still enter the laptop address and pairing code.</string>
+    <string name="pair_not_paired">This phone is unpaired.</string>
+    <string name="pair_compare">Compare the fingerprint below with laptop Settings before connecting.</string>
+    <string name="pair_connecting">Verifying the connection…</string>
+    <string name="pair_awaiting">Awaiting laptop approval. Enter the six-digit code below in laptop Settings. If you cancel here, also cancel the pending request on the laptop.</string>
+    <string name="pair_paired">Paired. The laptop verified this device’s certificate.</string>
+    <string name="pair_unavailable">Connection unavailable. Check Wi-Fi, the laptop address and whether the local listener is enabled.</string>
+    <string name="pair_expired">The certificate expired. Revoke the old registration on the laptop and pair again.</string>
+    <string name="pair_revoked">The laptop revoked access for this device.</string>
+    <string name="pair_failed">Pairing failed. Check the details or cancel the laptop request and start a new one.</string>
+    <string name="pair_repair">Re-pairing required. Revoke the old registration on the laptop before starting again.</string>
+    <string name="pair_ip_status">Laptop address %1$s</string>
+    <string name="pair_laptop_fingerprint">Laptop fingerprint %1$s</string>
+    <string name="pair_device_fingerprint">Device fingerprint %1$s</string>
+    <string name="pair_comparison">Approval code %1$s</string>
+</resources>

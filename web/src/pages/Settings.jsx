@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import LocalPairing from '../components/LocalPairing'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useTheme, ACCENT_OPTIONS } from '../context/ThemeContext'
@@ -7,7 +8,7 @@ import { downloadBackup, previewBackup, applyBackup, resetAllData } from '../lib
 import { Sun, Moon, Monitor, Download, Upload, Trash2, LogOut, Archive, Check } from 'lucide-react'
 
 export default function Settings() {
-  const { logout } = useAuth()
+  const { logout, user } = useAuth()
   const { mode, setMode, accent, setAccent } = useTheme()
   const { habits, reload, editHabit, deleteHabit } = useHabits()
   const navigate = useNavigate()
@@ -179,6 +180,10 @@ export default function Settings() {
             </div>
           )}
         </SettingsRow>
+      </Section>
+
+      <Section title="Local Wi-Fi pairing">
+        <LocalPairing account={user?.fullName || 'Current account'} />
       </Section>
 
       {/* Data & Backups Section */}

@@ -30,9 +30,9 @@ test('Stage 2 API preserves legacy data and scopes persistent sessions and write
     running.kill()
     await exited
   }
-  async function request(path, expected, { cookie, method = 'GET', body, verified = true } = {}) {
+  async function request(path, expected, { cookie, method = 'GET', body, verified = true, headers = {} } = {}) {
     const response = await fetch(origin + '/api' + path, {
-      method, headers: { ...(verified && { 'X-Habitline-Request': '1' }), ...(cookie && { cookie }), ...(body && { 'Content-Type': 'application/json' }) },
+      method, headers: { ...(verified && { 'X-Habitline-Request': '1' }), ...(cookie && { cookie }), ...(body && { 'Content-Type': 'application/json' }), ...headers },
       ...(body && { body: JSON.stringify(body) }),
     })
     const data = response.status === 204 ? null : await response.json()
@@ -49,6 +49,14 @@ test('Stage 2 API preserves legacy data and scopes persistent sessions and write
     db.close()
     const a = await signup('stage2-a@example.invalid')
     const b = await signup('stage2-b@example.invalid')
+    await request('/pairing', 401)
+    const pairing = (await request('/pairing', 200, { cookie: a.cookie })).data
+    assert.equal(pairing.state, 'disabled')
+    assert.deepEqual(pairing.devices, [])
+    await request('/pairing/offers', 403, { cookie: a.cookie, method: 'POST', headers: { origin: 'https://foreign.invalid' } })
+    await request('/pairing/offers', 403, { cookie: a.cookie, method: 'POST', headers: { origin, 'x-forwarded-for': '127.0.0.1' } })
+    await request('/pairing/offers', 403, { cookie: a.cookie, method: 'POST', headers: { origin }, verified: false })
+    await request('/pairing/interface', 400, { cookie: a.cookie, method: 'POST', headers: { origin }, body: { name: 'unknown', ip: '0.0.0.0' } })
     assert.equal(a.data.user.onboarding.profession, 'Medical Student')
     await request('/habits?userId=' + a.data.user.id, 401)
     await request('/users/' + a.data.user.id, 404, { cookie: b.cookie })

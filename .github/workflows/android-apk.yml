@@ -11,6 +11,10 @@ on:
       - 'tests/portable-*.test.cjs'
       - 'tests/fixtures/laptop-stage-e.sql'
       - 'server/portable-*.cjs'
+      - 'server/pairing*.cjs'
+      - 'tests/pairing.test.cjs'
+      - 'package-lock.json'
+      - 'web/src/components/LocalPairing.jsx'
       - 'web/src/lib/backupService.js'
       - '.github/workflows/android-apk.yml'
       - '.gitattributes'
@@ -43,6 +47,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install locked pairing fixture dependencies
+        run: npm ci --omit=dev
+
       - name: Verify Gradle bootstrap and select JDK 17
         working-directory: android
         run: |
@@ -74,10 +84,15 @@ jobs:
           "$sdk/aapt" dump permissions "$apk" > android/debug-permissions.log
           grep -F "package: name='com.habitline'" android/debug-manifest.log
           grep -Fx "sdkVersion:'26'" android/debug-manifest.log
-          if grep -Eq 'android\.permission\.(INTERNET|SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM)' android/debug-permissions.log; then
-            echo 'The offline debug APK requested Internet or exact-alarm access.' >&2
+          for permission in INTERNET ACCESS_NETWORK_STATE CAMERA; do
+            grep -Fx "uses-permission: name='android.permission.$permission'" android/debug-permissions.log
+          done
+          if grep -Eq 'android\.permission\.(SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CHANGE_WIFI_STATE|NEARBY_WIFI_DEVICES)' android/debug-permissions.log; then
+            echo 'The debug APK requested an unexpected exact-alarm, location, or Wi-Fi permission.' >&2
             exit 1
           fi
+          "$sdk/aapt" dump xmltree "$apk" AndroidManifest.xml > android/debug-manifest-tree.log
+          grep -E 'android:usesCleartextTraffic.*=\(type 0x12\)0x0$' android/debug-manifest-tree.log
           version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" android/debug-manifest.log)
           [[ "$version" =~ ^[a-zA-Z0-9._+-]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -89,13 +104,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload packaged debug APK
+        id: debug_artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: habitline-${{ steps.inspect.outputs.version }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Test offline native UI, Stage C and D upgrades, reboot, and Room on API 34
+      - name: Test offline upgrades, Room, and Keystore pairing on API 34
         run: |
           mkdir "$RUNNER_TEMP/habitline-prototype"
           git archive 8dc549d88534089f81d97706e6e7bdc5907408fb android | tar -x -C "$RUNNER_TEMP/habitline-prototype"
@@ -123,7 +139,7 @@ jobs:
           node --test ../tests/phase5-schedules.test.cjs ../tests/stage-d-parity.test.cjs
           ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug 2>&1 | tee checks.log
 
-      - name: Test native capabilities and portable backup on Android 8.0 (API 26)
+      - name: Test native capabilities, backups, and Keystore pairing on API 26
         if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}
         env:
           HABITLINE_EMULATOR_API: 26
@@ -143,13 +159,28 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Record checksums for Android evidence
+        if: always()
+        run: |
+          {
+            find android -maxdepth 1 -type f -name '*.log' -print0
+            for folder in android/android-test-api34 android/app/build/reports android/app/build/test-results android/app/build/outputs/androidTest-results android/app/schemas; do
+              if [[ -d "$folder" ]]; then
+                find "$folder" -type f \( -name 'TEST-*.xml' -o -name 'lint-results-debug.xml' -o -path 'android/app/schemas/*' \) -print0
+              fi
+            done
+          } | sort -z | xargs -0 -r sha256sum > android/verification.sha256
+          sha256sum --check android/verification.sha256
+
       - name: Preserve logs and test reports
+        id: verification_artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: android-checks-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             android/*.log
+            android/verification.sha256
             android/stage-c-emulator.png
             android/stage-d-emulator.png
             android/stage-e-emulator.png
@@ -159,6 +190,15 @@ jobs:
             android/app/build/outputs/androidTest-results/
             android/app/schemas/
           if-no-files-found: warn
+
+      - name: Publish artifact archive digests
+        if: always()
+        env:
+          APK_ARCHIVE_SHA256: ${{ steps.debug_artifact.outputs.artifact-digest }}
+          REPORT_ARCHIVE_SHA256: ${{ steps.verification_artifact.outputs.artifact-digest }}
+        run: |
+          printf 'Debug APK archive SHA-256 %s\nVerification archive SHA-256 %s\n' \
+            "$APK_ARCHIVE_SHA256" "$REPORT_ARCHIVE_SHA256" >> "$GITHUB_STEP_SUMMARY"
 
   web-regressions:
     runs-on: ubuntu-24.04

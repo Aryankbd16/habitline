@@ -30,6 +30,9 @@ coverage/
 !.env.*.example
 !.env.*.template
 
+# ---- Laptop pairing credentials ----
+pairing-identity/
+
 # ---- Logs and temporary files ----
 logs/
 *.log

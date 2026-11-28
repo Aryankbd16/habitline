@@ -354,6 +354,8 @@ async function main() {
     await appear('🔥 1')
     await click('Settings', 'a')
     await appear('Export portable backup')
+    await appear('Local Wi-Fi pairing')
+    await appear('Wi-Fi pairing is off.')
     assert.equal(await evaluate(`(async () => {
       const result = await fetch('/api/backup/export')
       if (!result.ok) throw Error('Export status ' + result.status)
