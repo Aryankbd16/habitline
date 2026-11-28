@@ -335,8 +335,9 @@ class HabitRepository(
     }
 
     private fun backfillAwards(owner: String, today: LocalDate) {
-        if (dao.preferences(owner).any { it.key == AWARDS_BACKFILLED }) return
-        earn(owner, MilestoneRules(readSnapshot(owner, today)).existingRecords())
+        if (dao.preference(owner, AWARDS_BACKFILLED) != null) return
+        val imported = db.backup().importedCompletionIds(owner).toSet()
+        earn(owner, MilestoneRules(readSnapshot(owner, today)).existingRecords(imported))
         dao.save(ProfilePreference(eventId("preference/$owner/$AWARDS_BACKFILLED"), owner, AWARDS_BACKFILLED, "true"))
     }
 

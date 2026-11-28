@@ -21,6 +21,8 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
   const putMetadata = db.prepare('INSERT INTO portable_metadata VALUES (?,?,?,?) ON CONFLICT(user_id,type,record_id) DO UPDATE SET value=excluded.value')
   const delMetadata = db.prepare('DELETE FROM portable_metadata WHERE user_id=? AND type=? AND record_id=?')
   const ledger = db.prepare('SELECT * FROM xp_events WHERE user_id=? ORDER BY rowid')
+  const markImportedCompletion = db.prepare(`INSERT INTO portable_metadata VALUES (?, 'imported-completion', ?, 'true')
+    ON CONFLICT(user_id,type,record_id) DO NOTHING`)
   const owned = {
     habit: db.prepare('SELECT user_id AS owner FROM habits WHERE id=?'),
     completion: db.prepare('SELECT user_id AS owner FROM completions WHERE id=?'),
@@ -126,6 +128,10 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
       const existing = current.get(key(row)) ?? byOccurrence.get(logicalKey(row))
       if (existing && key(existing) === key(row) && equivalent(existing.data, d) &&
         equivalent(existing.origin ?? originOf(source(owner)), row.origin ?? originOf(backup.manifest.source))) { matched++; continue }
+      if (row.type === 'milestone' && existing) {
+        blocked.push('An earned milestone differs from the saved claim.')
+        continue
+      }
       const ownership = inputOwner(row)
       if ((ownership && (ownership.owner !== owner || ownership.scope && ownership.scope !== 'personal')) ||
         (row.type === 'milestone' && live.omittedMilestones.includes(d.kind + '/' + d.subject))) {
@@ -141,7 +147,7 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
         differences.push(key(row))
       } else added.push(row)
     }
-    const removes = live.records.filter(row => row.type !== 'delete' && !incoming.has(key(row)))
+    const removes = live.records.filter(row => row.type !== 'delete' && row.type !== 'milestone' && !incoming.has(key(row)))
     const protectedRemoval = live.protected.filter(id => !incoming.has('habit/' + id))
     if (backup.manifest.source.xpStep !== xpStep && backup.records.some(row => row.type === 'xp' || row.type === 'milestone')) {
       blocked.push('This backup has a different XP rules step.')
@@ -190,6 +196,7 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
         } else if (type === 'completion') {
           db.prepare('INSERT INTO completions (id,user_id,habit_id,date,completed_at,points_earned) VALUES (?,?,?,?,?,?)')
             .run(d.id, owner, d.habit, d.day, d.at, d.points)
+          markImportedCompletion.run(owner, d.id)
         } else if (type === 'link') {
           const [first, second] = sortable([d.first, d.second])
           db.prepare('INSERT INTO habit_relationships VALUES (?,?,?,?,?,?)').run(d.id, owner, first, second, d.kind, d.createdAt)
@@ -223,26 +230,27 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
       db.prepare('DELETE FROM ' + table + ' WHERE user_id=?').run(owner)
     }
     db.prepare("DELETE FROM challenges WHERE owner_id=? AND scope='personal'").run(owner)
-    const removeMilestone = db.prepare('DELETE FROM milestones WHERE user_id=? AND kind=? AND subject_id=?')
+    const savedClaims = new Set(live.records.filter(row => row.type === 'milestone').map(key))
     const keep = new Set(backup.records.filter(row => row.type === 'habit').map(row => row.data.id))
     for (const { type, data: d } of live.records) {
-      if (type === 'milestone') {
-        removeMilestone.run(owner, d.kind, d.subject)
-        if (d.kind === 'challenge-complete') delMetadata.run(owner, 'personal-milestone', d.subject)
+      if (type === 'milestone' && d.kind === 'challenge-complete') {
+        putMetadata.run(owner, 'personal-milestone', d.subject, '{}')
       }
       if (type === 'habit' && !keep.has(d.id)) {
         db.prepare('DELETE FROM habits WHERE id=? AND user_id=?').run(d.id, owner)
         delMetadata.run(owner, 'habit', d.id)
       }
     }
-    db.prepare("DELETE FROM portable_metadata WHERE user_id=? AND type='origin'").run(owner)
+    db.prepare(`DELETE FROM portable_metadata WHERE user_id=? AND
+      (type='imported-completion' OR (type='origin' AND record_id NOT GLOB 'milestone/*'))`).run(owner)
     for (const row of live.records.filter(row => row.type === 'delete' && row.origin)) {
       putMetadata.run(owner, 'origin', key(row), JSON.stringify(row.origin))
     }
-    write(owner, backup.records, backup.manifest.source, true)
+    write(owner, backup.records.filter(row => row.type !== 'milestone' || !savedClaims.has(key(row))), backup.manifest.source, true)
   }
 
   return {
+    recordImportedCompletion: (owner, id) => markImportedCompletion.run(owner, id),
     export: db.transaction(owner => pack(source(owner), snapshot(owner).records)),
     preview(owner, archive) {
       const backup = unpack(archive)
@@ -289,6 +297,7 @@ function installPortableBackup(app, db, requireUser, xpStep) {
   app.post('/api/backup/apply', requireUser, raw, (req, res) => res.json(
     service.apply(req.userId, req.body, req.get('X-Habitline-Backup-Preview'), req.query.mode)
   ))
+  return service
 }
 
 module.exports = { MIME, installPortableBackup, portableBackup }

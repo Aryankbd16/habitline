@@ -24,6 +24,19 @@ interface BackupDao {
     fun metadata(owner: String): List<ProfilePreference>
 
     @Query("""
+        SELECT substr(`key`, length('backup/imported-completion/') + 1) FROM preferences
+        WHERE profileId=:owner AND `key` GLOB 'backup/imported-completion/*'
+        UNION
+        SELECT substr(`key`, length('backup/origin/completion/') + 1) FROM preferences
+        WHERE profileId=:owner AND `key` GLOB 'backup/origin/completion/*'
+        UNION
+        SELECT e.completionId FROM xp_events e JOIN preferences p ON p.profileId=e.profileId
+          AND p.`key`='backup/origin/xp/' || e.completionId || '/' || e.kind
+        WHERE e.profileId=:owner
+    """)
+    fun importedCompletionIds(owner: String): List<String>
+
+    @Query("""
         SELECT id FROM habits h WHERE h.profileId=:owner AND (
           EXISTS(SELECT 1 FROM widget_bindings b WHERE b.habitId=h.id) OR
           EXISTS(SELECT 1 FROM goal_habits l JOIN goals g ON g.id=l.goalId WHERE l.habitId=h.id AND g.profileId<>:owner) OR
@@ -66,12 +79,9 @@ interface BackupDao {
     @Query("DELETE FROM xp_events WHERE profileId=:owner")
     fun clearXp(owner: String)
 
-    @Query("DELETE FROM milestones WHERE profileId=:owner AND kind=:kind AND subjectId=:subject")
-    fun deleteMilestone(owner: String, kind: String, subject: String)
-
     @Query("DELETE FROM schedule_revisions WHERE habitId IN (SELECT id FROM habits WHERE profileId=:owner)")
     fun clearRevisions(owner: String)
 
-    @Query("DELETE FROM preferences WHERE profileId=:owner AND `key` LIKE 'backup/provenance/%'")
+    @Query("DELETE FROM preferences WHERE profileId=:owner AND (`key` GLOB 'backup/provenance/*' OR `key` GLOB 'backup/imported-completion/*')")
     fun clearProvenance(owner: String)
 }

@@ -219,7 +219,7 @@ export default function Settings() {
                   <p>Source {backup.preview.source}, exported {backup.preview.exportedAt}</p>
                   <p>{Object.entries(backup.preview.counts).map(([type, count]) => type + ' ' + count).join(' · ')}</p>
                   <p>{backup.preview.added} new, {backup.preview.matched} matching, {backup.preview.conflicts} conflicting. Replacement removes {backup.preview.replaceRemoves} current records.</p>
-                  <p>Accounts, credentials, social records, and {backup.preview.sharedChallenges} owned shared challenges stay here.</p>
+                  <p>Earned milestones, accounts, credentials, social records, and {backup.preview.sharedChallenges} owned shared challenges stay here.</p>
                   {backup.preview.protectedRemoval > 0 && <p>Replacement would remove habits referenced by protected records.</p>}
                   {backup.preview.blocked.map(reason => <p key={reason}>{reason}</p>)}
                   {backup.preview.mergeIssue && <p>Merge is unavailable. {backup.preview.mergeIssue}</p>}
@@ -237,7 +237,7 @@ export default function Settings() {
               </div>
               {replaceConfirmed && (
                 <div className="space-y-2" role="group" aria-label="Confirm tracker replacement">
-                  <p>This replaces this account’s tracker data. A verified copy of its current tracker is kept for recovery.</p>
+                  <p>This replaces this account’s tracker data and keeps earned milestones. A verified copy of its current tracker is kept for recovery.</p>
                   <button type="button" className="font-bold text-rose-500" disabled={backupBusy}
                     onClick={() => confirmBackup(true)}>Confirm replacement</button>
                 </div>

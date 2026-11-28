@@ -144,6 +144,10 @@ internal class BackupStore(
             val existing = current[row.key] ?: occurrence[row.occurrence]
             if (existing != null && existing.key == row.key && existing.data == d &&
                 (existing.origin ?: localOrigin) == (row.origin ?: archiveOrigin)) { matches++; continue }
+            if (type == "milestone" && existing != null) {
+                blocked += "An earned milestone differs from the saved claim."
+                continue
+            }
             val belongsTo = when (type) {
                 "xp" -> ownerFor(type, d.text("completion"))
                 "delete" -> ownerFor(d.text("entity"), d.text("id"))
@@ -185,7 +189,7 @@ internal class BackupStore(
         }
         return Inspection(BackupPreview(manifestSource.text("platform"), backup.manifest.text("exportedAt"),
             BackupArchive.counts(backup.records), additions.size, matches,
-            live.records.count { it.type != "delete" && it.key !in incoming }, conflicts, blocked.distinct(),
+            live.records.count { it.type != "delete" && it.type != "milestone" && it.key !in incoming }, conflicts, blocked.distinct(),
             live.protectedIds.count { "habit/$it" !in incoming }, currentFingerprint(archive, live), mergeIssue), additions)
     }
 
@@ -221,7 +225,9 @@ internal class BackupStore(
                     checkpoint("preimage")
                     clearForReplacement(live, backup)
                 }
-                val rows = if (replace) backup.records else plan.additions
+                val savedClaims = live.records.filter { it.type == "milestone" }.mapTo(mutableSetOf()) { it.key }
+                val rows = if (replace) backup.records.filter { it.type != "milestone" || it.key !in savedClaims }
+                    else plan.additions
                 write(live.owner, rows, originOf(backup.manifest.getAsJsonObject("source")), replace)
                 BackupArchive.pack(source(live.owner), snapshot().records)
                 checkpoint("commit")
@@ -286,7 +292,6 @@ internal class BackupStore(
         dao.clearRevisions(owner)
         val retained = backup.records.filter { it.type == "habit" }.mapTo(mutableSetOf()) { it.data.text("id") }
         for ((type, d) in live.records) {
-            if (type == "milestone") dao.deleteMilestone(owner, d.text("kind"), d.text("subject"))
             if (type == "habit" && d.text("id") !in retained) {
                 val id = d.text("id")
                 tracker.deleteHabit(id)
@@ -308,8 +313,12 @@ internal class BackupStore(
                 else save(owner, originKey, origin.toString())
                 when (type) {
                     "habit" -> writeHabit(owner, d, replace)
-                    "completion" -> tracker.insert(HabitCompletion(d.text("id"), d.text("habit"), d.text("day"), d.optional("at"),
-                        d.get("points").asDouble, d.optionalInt("xp")))
+                    "completion" -> {
+                        val id = d.text("id")
+                        tracker.insert(HabitCompletion(id, d.text("habit"), d.text("day"), d.optional("at"),
+                            d.get("points").asDouble, d.optionalInt("xp")))
+                        save(owner, "backup/imported-completion/$id", "true")
+                    }
                     "link" -> {
                         val (first, second) = listOf(d.text("first"), d.text("second")).sorted()
                         tracker.insert(HabitLink(d.text("id"), first, second, d.text("kind")))
@@ -328,8 +337,12 @@ internal class BackupStore(
                             d.integer("target"), d.text("start"), d.text("end"), d.optional("archivedOn")))
                         progress.insertChallenges(d.array("habits").map { ChallengeHabit(eventId("challenge/$id/${it.asString}"), id, it.asString) })
                     }
-                    "xp" -> tracker.insert(XpEvent(eventId(d.text("completion") + "/" + d.text("kind")), owner,
-                        d.text("completion"), d.text("habit"), d.text("day"), d.text("kind"), d.integer("amount"), d.text("at")))
+                    "xp" -> {
+                        val id = d.text("completion")
+                        tracker.insert(XpEvent(eventId("$id/" + d.text("kind")), owner,
+                            id, d.text("habit"), d.text("day"), d.text("kind"), d.integer("amount"), d.text("at")))
+                        save(owner, "backup/imported-completion/$id", "true")
+                    }
                     "milestone" -> {
                         val kind = d.text("kind")
                         val subject = d.text("subject")

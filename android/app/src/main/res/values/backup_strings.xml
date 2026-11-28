@@ -13,8 +13,8 @@
     <string name="backup_merge">Merge</string>
     <string name="backup_replace">Replace tracker</string>
     <string name="backup_confirm_replace">Confirm replacement</string>
-    <string name="backup_replace_warning">This replaces the current profile’s tracker history. Habitline keeps a verified copy of the current tracker for recovery.</string>
-    <string name="backup_exclusions">Profile settings, widget bindings, and notification history stay on this device.</string>
+    <string name="backup_replace_warning">This replaces the current profile’s tracker history and keeps earned milestones. Habitline keeps a verified copy of the current tracker for recovery.</string>
+    <string name="backup_exclusions">Earned milestones, profile settings, widget bindings, and notification history stay on this device.</string>
     <string name="backup_protected">Replacement would remove habits referenced by widgets or other protected records.</string>
     <string name="backup_origin">Source %1$s, exported %2$s</string>
     <string name="backup_count">%1$s %2$d</string>

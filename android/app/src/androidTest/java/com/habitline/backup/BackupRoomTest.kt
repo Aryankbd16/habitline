@@ -8,9 +8,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonParser
 import com.habitline.data.Deletion
+import com.habitline.data.GoalHabit
+import com.habitline.data.HabitRepository
 import com.habitline.data.HabitCompletion
 import com.habitline.data.LocalHabit
+import com.habitline.data.LocalGoal
 import com.habitline.data.LocalProfile
+import com.habitline.data.Milestone
+import com.habitline.data.TargetProgressCalculator
 import com.habitline.data.ProfilePreference
 import com.habitline.data.ReminderTicket
 import com.habitline.data.ScheduleRevision
@@ -27,6 +32,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -136,6 +142,90 @@ class BackupRoomTest {
             val undo = WidgetMark(77, habitId, habitId, day, false, mark)
             assertEquals(undo, NativeIntents.readWidgetMark(NativeIntents.widgetUri(undo)))
             assertNull(NativeIntents.readWidgetMark(NativeIntents.widgetUri(undo.copy(habit = "invalid/id"))))
+        } finally {
+            source.close()
+            destination.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun importedHistorySkipsMilestoneBackfillAcrossMergeAndReplacement(): Unit = runBlocking {
+        val source = db()
+        val destination = db()
+        val root = root()
+        try {
+            val sender = profile(source)
+            val owner = profile(destination)
+            val historical = uuid()
+            val reversed = uuid()
+            val alreadyMet = uuid()
+            val nextMark = uuid()
+            val habitId = source.withTransaction {
+                val id = habit(source, sender, "Portable history")
+                for ((goalId, target) in listOf(alreadyMet to 1, nextMark to 2)) {
+                    source.progress().insert(LocalGoal(goalId, sender, "Goal", "", target, "2026-01-01", null, null))
+                    source.progress().insert(listOf(GoalHabit(uuid(), goalId, id)))
+                }
+                source.tracker().insert(HabitCompletion(historical, id, "2026-01-02", null, 3.5, null))
+                source.tracker().insert(XpEvent(eventId("$reversed/award"), sender, reversed, id, "2026-01-01", "award", 100, stamp))
+                source.tracker().insert(XpEvent(eventId("$reversed/reverse"), sender, reversed, id, "2026-01-01", "reverse", -100, stamp))
+                source.progress().insertMilestones(listOf(Milestone(uuid(), sender, "habit-7", id,
+                    "Earlier claim", "Original description", "2025-12-28")))
+                id
+            }
+
+            val instant = Instant.parse("2026-01-03T12:00:00Z")
+            val repository = HabitRepository(context, destination, Clock.fixed(instant, ZoneOffset.UTC)) { ZoneOffset.UTC }
+            val archive = BackupStore(source, root).export()
+            val store = BackupStore(destination, root)
+            store.apply(archive, store.preview(archive), false)
+            assertEquals(0, store.apply(archive, store.preview(archive), false))
+            val original = BackupArchive.unpack(store.export())
+            val claim = original.records.single { it.type == "milestone" }
+            assertEquals(sender, claim.origin?.text("profile"))
+            assertEquals("2025-12-28", claim.data.text("day"))
+            val events = destination.withTransaction {
+                assertEquals(setOf(historical, reversed), destination.backup().importedCompletionIds(owner).toSet())
+                // Earlier F1 persisted foreign origin for completions and ledger events.
+                for (id in listOf(historical, reversed)) {
+                    destination.tracker().deletePreference(owner, "backup/imported-completion/$id")
+                }
+                assertEquals(setOf(historical, reversed), destination.backup().importedCompletionIds(owner).toSet())
+                destination.progress().events(owner)
+            }
+            val savedClaim = destination.withTransaction { destination.progress().milestones(owner).single() }
+
+            suspend fun verifyRead() {
+                val snapshot = repository.snapshot()
+                assertEquals(listOf(savedClaim), snapshot.progress.milestones)
+                assertEquals(events, snapshot.progress.events)
+                assertEquals(1, TargetProgressCalculator(snapshot).goal(snapshot.progress.goals.single { it.id == alreadyMet }).value)
+                assertEquals(snapshot, repository.snapshot())
+            }
+            verifyRead()
+
+            val manifestSource = original.manifest.getAsJsonObject("source")
+            val changed = claim.data.deepCopy().apply { addProperty("day", "2026-01-02") }
+            val conflicting = BackupArchive.pack(manifestSource, original.records.map {
+                if (it.type == "milestone") it.copy(data = changed) else it
+            })
+            assertFalse(store.preview(conflicting).canMerge)
+            assertFalse(store.preview(conflicting).canReplace)
+
+            val replacement = BackupArchive.pack(manifestSource, original.records.filter { it.type != "milestone" })
+            assertEquals(0, store.preview(replacement).removals)
+            store.apply(replacement, store.preview(replacement), true)
+            destination.withTransaction { destination.tracker().deletePreference(owner, "awards-backfilled-stage-d") }
+            verifyRead()
+            assertEquals(claim, BackupArchive.unpack(store.export()).records.single { it.type == "milestone" })
+
+            val today = instant.atZone(ZoneOffset.UTC).toLocalDate()
+            repository.setCompleted(habitId, today, true)
+            val after = repository.snapshot()
+            assertEquals(today.toString(), after.progress.milestones.single { it.subjectId == nextMark }.earnedOn)
+            assertTrue(savedClaim in after.progress.milestones)
+            assertEquals(events, after.progress.events.dropLast(1))
+            assertEquals("award", after.progress.events.last().kind)
         } finally {
             source.close()
             destination.close()

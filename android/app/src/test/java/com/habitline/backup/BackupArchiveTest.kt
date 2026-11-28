@@ -4,11 +4,13 @@ import com.google.gson.JsonParser
 import com.habitline.data.HabitCompletion
 import com.habitline.data.LocalGoal
 import com.habitline.data.LocalHabit
+import com.habitline.data.MilestoneRules
 import com.habitline.data.GoalHabit
 import com.habitline.data.ProgressRecords
 import com.habitline.data.ScheduleRevision
 import com.habitline.data.TargetProgressCalculator
 import com.habitline.data.TrackerSnapshot
+import com.habitline.data.XpEvent
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -53,6 +55,34 @@ class BackupArchiveTest {
         assertThrows(IllegalArgumentException::class.java) {
             readBackup(ByteArrayInputStream(ByteArray(BACKUP_LIMIT + 1)))
         }
+    }
+
+    @Test fun historicalAwardsUseExplicitProvenanceWithoutChangingProgressOrXp() {
+        val habit = LocalHabit("habit", "owner", "Reading", "R", "2026-01-01", "2026-01-01")
+        val date = LocalDate.parse("2026-01-07")
+        val local = HabitCompletion("local", habit.id, date.toString(), null, 2.0, null)
+        val imported = (1..6).map { day ->
+            HabitCompletion("saved-$day", habit.id, "2026-01-0$day", null, 2.0, null)
+        }
+        val importedAward = XpEvent("award", "owner", "reversed", habit.id, "2026-01-01", "award", 100, "2026-01-01")
+        val reversal = importedAward.copy(id = "reverse", kind = "reverse", amount = -100)
+        val goal = LocalGoal("goal", "owner", "Read", "", 1, "2026-01-01", null, null)
+        val snapshot = TrackerSnapshot(
+            listOf(habit), listOf(ScheduleRevision("revision", habit.id, "2026-01-01", "2026-01-01", 127, 2.0)),
+            imported + local, emptyMap(), date, progress = ProgressRecords(goals = listOf(goal),
+                goalHabits = listOf(GoalHabit("link", goal.id, habit.id)), events = listOf(importedAward, reversal))
+        )
+        val rules = MilestoneRules(snapshot)
+        val before = rules.existingRecords(emptySet())
+        assertTrue(before.any { it.kind == "level" })
+        assertTrue(before.any { it.kind == "habit-7" })
+        assertTrue(before.any { it.kind == "streak-7" })
+        val provenImported = imported.mapTo(mutableSetOf("reversed")) { it.id }
+        val backfilled = rules.existingRecords(provenImported)
+        assertEquals(listOf("goal-target"), backfilled.map { it.kind })
+        assertEquals(local.day, backfilled.single().day)
+        assertEquals(7, TargetProgressCalculator(snapshot).goal(goal).value)
+        assertEquals(listOf(importedAward, reversal), snapshot.progress.events)
     }
 
     @Test fun stageF1RetainsTheExistingAndroidGoalArchiveRule() {

@@ -134,6 +134,81 @@ test('replacement, stale previews, protected shared links and failure-injected r
   } finally { db.close() }
 })
 
+test('portable imports skip milestone backfill and replacement preserves earned claims', () => {
+  const db = database()
+  try {
+    const svc = portableBackup(db)
+    const reexport = () => unpack(svc.export(owner))
+    const baseClaim = fixture.records.find(row => row.type === 'milestone')
+    const baseGoal = fixture.records.find(row => row.type === 'goal')
+    const expectedClaim = { ...baseClaim, origin: {
+      platform: fixture.source.platform, installation: fixture.source.installation, profile: fixture.source.profile,
+    } }
+    previewAndApply(svc, bytes())
+    const noClaim = { type: 'goal', data: { ...baseGoal.data, id: 'historical-no-claim' } }
+    const nextClaim = { type: 'goal', data: { ...baseGoal.data, id: 'next-local-claim', target: 2 } }
+    const replacementRows = [...fixture.records.filter(row => row.type !== 'milestone'), noClaim, nextClaim]
+    previewAndApply(svc, bytes(replacementRows))
+    const oldMark = fixture.records.find(row => row.type === 'completion' && row.data.habit === habitId)
+    const ledger = () => db.prepare('SELECT * FROM xp_events ORDER BY rowid').all()
+    const xpBefore = ledger()
+    const claimRows = () => reexport().records.filter(row => row.type === 'milestone')
+    const routes = new Map()
+    const app = Object.fromEntries(['get', 'post', 'patch', 'delete'].map(method =>
+      [method, (route, _auth, handler) => routes.set(method + route, handler)]))
+    const today = '2026-01-03'
+    const progress = installProgress({ app, db, requireUser() {}, localToday: () => today,
+      invalid: message => Error(message), id: () => 'unused', validDate: () => true })
+    const read = route => {
+      let value
+      routes.get('get/api/' + route)({ userId: owner, query: {} }, { json(result) { value = result } })
+      return value
+    }
+    const readTwice = () => {
+      const first = read('milestones').milestones
+      assert.deepEqual(read('milestones').milestones, first)
+      assert.deepEqual(claimRows(), [expectedClaim])
+      assert.deepEqual(ledger(), xpBefore)
+    }
+
+    assert.equal(db.prepare("SELECT value FROM portable_metadata WHERE user_id=? AND type='imported-completion' AND record_id=?")
+      .get(owner, oldMark.data.id).value, 'true')
+    assert.equal(read('goals').goals.find(goal => goal.id === noClaim.data.id).completed, 1)
+    readTwice()
+    // Earlier F1 persisted a foreign origin but no separate import marker.
+    db.prepare("DELETE FROM portable_metadata WHERE user_id=? AND type='imported-completion' AND record_id=?")
+      .run(owner, oldMark.data.id)
+    readTwice()
+
+    const changedClaim = { ...baseClaim, data: { ...baseClaim.data, day: '2026-01-03' } }
+    const conflicting = svc.preview(owner, bytes([...replacementRows, changedClaim]))
+    assert.equal(conflicting.canMerge, false)
+    assert.equal(conflicting.canReplace, false)
+
+    // An archive from this destination still records arrival through the restore path.
+    const own = reexport()
+    const restoredLocal = { type: 'completion', data: {
+      ...oldMark.data, id: 'same-installation-restore', habit: fixture.records[1].data.id,
+    } }
+    const sameInstallation = pack(own.manifest.source,
+      [...own.records.filter(row => row.type !== 'milestone'), restoredLocal], stamp)
+    assert.equal(svc.preview(owner, sameInstallation).replaceRemoves, 0)
+    previewAndApply(svc, sameInstallation, 'replace')
+    assert.equal(reexport().records.find(row => row.data.id === restoredLocal.data.id).origin, undefined)
+    assert.equal(db.prepare("SELECT value FROM portable_metadata WHERE user_id=? AND type='imported-completion' AND record_id=?")
+      .get(owner, restoredLocal.data.id).value, 'true')
+    readTwice()
+    assert.equal(claimRows()[0].data.day, baseClaim.data.day)
+
+    db.prepare('INSERT INTO completions VALUES (?,?,?,?,?,?)').run('local-mark', owner, habitId, today, stamp, 4)
+    const habit = db.prepare('SELECT * FROM habits WHERE id=?').get(habitId)
+    progress.syncHabit(owner, habit, today)
+    assert.equal(read('milestones').milestones.find(row => row.subjectId === nextClaim.data.id).earnedOn, today)
+    assert.deepEqual(claimRows().find(row => row.data.subject === baseClaim.data.subject), expectedClaim)
+    assert.deepEqual(ledger(), xpBefore)
+  } finally { db.close() }
+})
+
 test('the proposed post-archive goal rule is intentionally absent from F1 laptop behavior', () => {
   const db = database()
   try {

@@ -48,7 +48,18 @@ internal class MilestoneRules(private val snapshot: TrackerSnapshot) {
         addAll(snapshot.progress.challenges.filter { habit.id in snapshot.progress.challengeLinks(it.id) }.mapNotNull(::challenge))
     }
 
-    fun existingRecords(): List<Award> = buildList {
+    fun existingRecords(importedCompletionIds: Set<String>): List<Award> {
+        if (importedCompletionIds.isEmpty()) return existingRecords()
+        val localHistory = snapshot.copy(
+            completions = snapshot.completions.filterNot { it.id in importedCompletionIds },
+            progress = snapshot.progress.copy(events = snapshot.progress.events.filterNot {
+                it.completionId in importedCompletionIds
+            })
+        )
+        return MilestoneRules(localHistory).existingRecords()
+    }
+
+    private fun existingRecords(): List<Award> = buildList {
         // Stage C already recorded reversible XP. Recover level crossings and tracked
         // completion badges from that ledger, including marks that were later reversed.
         var xp = 0L

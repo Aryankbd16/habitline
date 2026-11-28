@@ -189,7 +189,7 @@ const { game, challenges } = db.transaction(() => {
 
 require('./portable-migration.cjs').migratePortableBackup(db)
 readPortableHabit = db.prepare("SELECT value FROM portable_metadata WHERE user_id=? AND type='habit' AND record_id=?")
-require('./portable-backup.cjs').installPortableBackup(app, db, requireUser, Number(process.env.HABITLINE_XP_LEVEL_STEP ?? 100))
+const backup = require('./portable-backup.cjs').installPortableBackup(app, db, requireUser, Number(process.env.HABITLINE_XP_LEVEL_STEP ?? 100))
 
 app.get('/api/habits', requireUser, (req, res) => res.json({ habits: db.prepare('SELECT * FROM habits WHERE user_id = ? ORDER BY created_at').all(req.userId).map(habitOut) }))
 const habitDefaults = { xpValue: 10, description: '', category: 'General', icon: '⭐', frequency: { type: 'daily' }, priority: 'medium', reminderTime: null, isArchived: false, points: 0 }
@@ -341,7 +341,11 @@ app.post('/api/data/import', requireUser, (req, res) => {
       if (!habitId || !validDate(completion.date)) throw invalid('Invalid completion in backup.')
       const points = completion.pointsEarned ?? findHabit.get(habitId).points
       if (!Number.isFinite(points) || points < 0 || points > 1000000) throw invalid('Invalid completion points in backup.')
-      completionsImported += insertCompletion.run(id(), req.userId, habitId, completion.date, timestamps(completion.completedAt), points).changes
+      const completionId = id()
+      if (insertCompletion.run(completionId, req.userId, habitId, completion.date, timestamps(completion.completedAt), points).changes) {
+        backup.recordImportedCompletion(req.userId, completionId)
+        completionsImported++
+      }
     }
     for (const relationship of relationships) {
       const first = habitIds.get(relationship?.habitId)
@@ -350,9 +354,6 @@ app.post('/api/data/import', requireUser, (req, res) => {
       const [a, b] = [first, second].sort()
       insertRelationship.run(id(), req.userId, a, b, relationship.relationshipType, timestamps(relationship.createdAt))
     }
-    const today = localToday(req.body?.timeZone)
-    progress.syncMilestones(req.userId, today)
-    challenges.sync(req.userId, today)
   })()
   res.json({ habitsImported, completionsImported })
 })

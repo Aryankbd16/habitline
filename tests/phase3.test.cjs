@@ -115,6 +115,8 @@ test('goal and milestone API scopes writes, survives restart, and preserves earn
     const partial = (await send('/goals', 200, a)).goals.find(({ id }) => id === goal.id)
     assert.equal(partial.completed, 29)
     assert.equal(partial.percent, 96)
+    assert.deepEqual((await send('/milestones', 200, a)).milestones, [])
+    assert.deepEqual((await send('/milestones', 200, a)).milestones, [])
     await Promise.all([true, true].map((completed) => send('/completions', 200, a, 'PUT', { habitId: habit.id, date: today, completed })))
     const progress = (await send('/goals', 200, a)).goals
     assert.equal(progress.find(({ id }) => id === goal.id).percent, 100)
