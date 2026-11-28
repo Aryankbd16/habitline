@@ -71,7 +71,7 @@ if [[ "$api" == 26 ]]; then
   timeout 60 adb wait-for-device
   unset ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME
   android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest \
-    -Pandroid.testInstrumentationRunnerArguments.class=com.habitline.data.NativeCapabilitiesTest
+    -Pandroid.testInstrumentationRunnerArguments.class=com.habitline.data.NativeCapabilitiesTest,com.habitline.backup.BackupRoomTest
   exit 0
 fi
 adb install "$BASELINE_APK"

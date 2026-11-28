@@ -8,6 +8,10 @@ on:
       - 'shared/fixtures/**'
       - 'tests/phase5-schedules.test.cjs'
       - 'tests/stage-d-parity.test.cjs'
+      - 'tests/portable-*.test.cjs'
+      - 'tests/fixtures/laptop-stage-e.sql'
+      - 'server/portable-*.cjs'
+      - 'web/src/lib/backupService.js'
       - '.github/workflows/android-apk.yml'
       - '.gitattributes'
     tags: ['android-v*']
@@ -119,7 +123,7 @@ jobs:
           node --test ../tests/phase5-schedules.test.cjs ../tests/stage-d-parity.test.cjs
           ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug 2>&1 | tee checks.log
 
-      - name: Test native capabilities on Android 8.0 (API 26)
+      - name: Test native capabilities and portable backup on Android 8.0 (API 26)
         if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}
         env:
           HABITLINE_EMULATOR_API: 26

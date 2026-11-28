@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     internal lateinit var model: MainViewModel
         private set
     internal val content get() = binding.content
+    internal val backupFiles = BackupFiles(this)
     private var activeRoute: String? = null
     private var renderer: ScreenRenderer? = null
     private var changingBar = false

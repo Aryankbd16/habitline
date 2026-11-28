@@ -32,6 +32,7 @@ import androidx.room.RoomDatabase
 abstract class TrackerDatabase : RoomDatabase() {
     abstract fun tracker(): TrackerDao
     abstract fun progress(): ProgressDao
+    abstract fun backup(): BackupDao
 
     companion object {
         @Volatile private var instance: TrackerDatabase? = null

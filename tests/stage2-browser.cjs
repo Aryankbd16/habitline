@@ -352,6 +352,31 @@ async function main() {
     await click('Activity')
     await click('🔥 0')
     await appear('🔥 1')
+    await click('Settings', 'a')
+    await appear('Export portable backup')
+    assert.equal(await evaluate(`(async () => {
+      const result = await fetch('/api/backup/export')
+      if (!result.ok) throw Error('Export status ' + result.status)
+      window.backupForTest = await result.blob()
+      return window.backupForTest.size > 100
+    })()`), true)
+    const chooseBackup = async () => evaluate(`(() => {
+      const input = document.querySelector('input[aria-label="Backup file"]')
+      const files = new DataTransfer()
+      files.items.add(new File([window.backupForTest], 'browser.habitline'))
+      input.files = files.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await chooseBackup()
+    await appear('Backup preview')
+    await click('Merge backup')
+    await appear('Backup applied. 0 records added.')
+    await chooseBackup()
+    await appear('Backup preview')
+    await click('Replace tracker')
+    await click('Confirm replacement')
+    await appear('Tracker replaced.')
+    assert.equal(await evaluate("(async () => (await fetch('/api/backup/recovery')).status)()"), 200)
     assert.deepEqual(exceptions, [])
     console.log('Browser workflows passed')
   } catch (error) {

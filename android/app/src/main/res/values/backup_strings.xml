@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_heading">Portable backup</string>
+    <string name="backup_plaintext">A .habitline file contains unencrypted tracker history. Choose local storage and keep it somewhere private.</string>
+    <string name="backup_export">Export .habitline</string>
+    <string name="backup_import">Open backup</string>
+    <string name="backup_recovery">Export latest recovery backup</string>
+    <string name="backup_failed">Backup operation failed. %1$s</string>
+    <string name="backup_local_document">Select a local document in the system picker.</string>
+    <string name="backup_export_unverified">The saved document could not be verified.</string>
+    <string name="backup_exported">Backup saved and verified.</string>
+    <string name="backup_preview">Backup preview</string>
+    <string name="backup_merge">Merge</string>
+    <string name="backup_replace">Replace tracker</string>
+    <string name="backup_confirm_replace">Confirm replacement</string>
+    <string name="backup_replace_warning">This replaces the current profile’s tracker history. Habitline keeps a verified copy of the current tracker for recovery.</string>
+    <string name="backup_exclusions">Profile settings, widget bindings, and notification history stay on this device.</string>
+    <string name="backup_protected">Replacement would remove habits referenced by widgets or other protected records.</string>
+    <string name="backup_origin">Source %1$s, exported %2$s</string>
+    <string name="backup_count">%1$s %2$d</string>
+    <string name="backup_summary">New %1$d, matching %2$d, conflicts %3$d. Current records removed by replacement %4$d.</string>
+    <string name="backup_habits">Habits</string>
+    <string name="backup_completions">Completions</string>
+    <string name="backup_links">Relationships</string>
+    <string name="backup_goals">Goals</string>
+    <string name="backup_challenges">Personal challenges</string>
+    <string name="backup_xp">XP ledger entries</string>
+    <string name="backup_milestones">Earned milestones</string>
+    <string name="backup_deletions">Deletion records</string>
+    <string name="backup_replaced">Tracker replaced. A recovery backup is available from Profile.</string>
+    <plurals name="backup_imported">
+        <item quantity="one">Backup applied. %d record added.</item>
+        <item quantity="other">Backup applied. %d records added.</item>
+    </plurals>
+    <string name="backup_merge_issue">Merge is unavailable. %1$s</string>
+</resources>

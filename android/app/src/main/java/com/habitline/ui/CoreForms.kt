@@ -175,6 +175,9 @@ internal fun MainActivity.profileScreen(): ScreenRenderer {
     binding.root.requestFocus()
     val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
     binding.appVersion.text = getString(R.string.version_format, version)
+    binding.portableExport.setOnClickListener { backupFiles.chooseExport() }
+    binding.portableImport.setOnClickListener { backupFiles.chooseImport() }
+    binding.portableRecovery.setOnClickListener { backupFiles.chooseRecovery() }
     var displayed: LocalSettings? = null
     var bindingValues = false
     fun saveDraft() {
@@ -208,7 +211,7 @@ internal fun MainActivity.profileScreen(): ScreenRenderer {
             bindingValues = false
         }
         listOf(binding.saveProfile, binding.profileName, binding.profession, binding.themeSystem,
-            binding.themeLight, binding.themeDark).forEach { it.isEnabled = !busy }
+            binding.themeLight, binding.themeDark, binding.portableExport, binding.portableImport, binding.portableRecovery).forEach { it.isEnabled = !busy }
     }
 }
 

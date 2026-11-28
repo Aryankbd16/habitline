@@ -11,6 +11,7 @@ import { dayOfWeek } from './dateUtils.js'
  * which keeps a single code path instead of two.
  */
 export function isHabitScheduledOn(habit, dateStr) {
+  if (habit.firstEffectiveOn && dateStr < habit.firstEffectiveOn) return false
   const schedule = habit.scheduleHistory?.find((entry) => dateStr < entry.until) || habit
   if (schedule.isArchived) return false
   if (schedule.startDate && dateStr < schedule.startDate) return false

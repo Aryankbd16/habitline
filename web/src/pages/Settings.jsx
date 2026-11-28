@@ -3,17 +3,20 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useTheme, ACCENT_OPTIONS } from '../context/ThemeContext'
 import { useHabits } from '../context/HabitsContext'
-import { exportUserData, importUserData, resetAllData } from '../lib/backupService'
+import { downloadBackup, previewBackup, applyBackup, resetAllData } from '../lib/backupService'
 import { Sun, Moon, Monitor, Download, Upload, Trash2, LogOut, Archive, Check } from 'lucide-react'
 
 export default function Settings() {
-  const { user, logout } = useAuth()
+  const { logout } = useAuth()
   const { mode, setMode, accent, setAccent } = useTheme()
   const { habits, reload, editHabit, deleteHabit } = useHabits()
   const navigate = useNavigate()
   const fileInputRef = useRef(null)
   const [message, setMessage] = useState('')
   const [confirmReset, setConfirmReset] = useState(false)
+  const [backup, setBackup] = useState(null)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [replaceConfirmed, setReplaceConfirmed] = useState(false)
 
   const archivedHabits = habits.filter((h) => h.isArchived)
 
@@ -26,21 +29,41 @@ export default function Settings() {
     }
   }
 
-  const handleExport = reportFailure(() => exportUserData(user.id))
-
-  const handleImportClick = () => fileInputRef.current?.click()
-
+  const handleExport = reportFailure(async () => {
+    await downloadBackup()
+    setMessage('Portable backup downloaded.')
+  })
   const handleImportFile = async (e) => {
     const file = e.target.files[0]
+    e.target.value = ''
     if (!file) return
+    setBackup(null)
+    setReplaceConfirmed(false)
+    setMessage('')
+    setBackupBusy(true)
     try {
-      const res = await importUserData(file)
-      await reload()
-      setMessage(`Imported ${res.habitsImported} habits and ${res.completionsImported} completions.`)
-    } catch (err) {
-      setMessage(err.message)
+      setBackup(await previewBackup(file))
+    } catch (error) {
+      setMessage(error.message)
     } finally {
-      e.target.value = ''
+      setBackupBusy(false)
+    }
+  }
+  const confirmBackup = async (replace) => {
+    if (!backup || backupBusy) return
+    setBackupBusy(true)
+    setMessage('')
+    try {
+      const result = await applyBackup(backup, replace)
+      setBackup(null)
+      setReplaceConfirmed(false)
+      setMessage(replace ? 'Tracker replaced. Its previous state is available as the latest recovery backup.' :
+        'Backup applied. ' + result.added + ' records added.')
+      await reload()
+    } catch (error) {
+      setMessage(error.message)
+    } finally {
+      setBackupBusy(false)
     }
   }
 
@@ -162,29 +185,67 @@ export default function Settings() {
       <Section title="Data & Backups">
         <SettingsRow
           icon={Download}
-          label="Export User Data"
-          description="Download habits, completions and relationships as a JSON backup."
+          label="Export portable backup"
+          description="Save tracker history as an unencrypted .habitline file."
         >
           <button
             onClick={handleExport}
             className="button-press px-4 py-2.5 rounded-2xl text-xs font-bold bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 shadow-sm shadow-[var(--accent)]/20 cursor-pointer"
           >
-            Export JSON
+            Export .habitline
           </button>
         </SettingsRow>
 
         <SettingsRow
           icon={Upload}
-          label="Import Backup File"
-          description="Restore habits and history from a previous export file."
+          label="Import backup file"
+          description="Preview the file before merging or replacing this account’s tracker."
         >
           <button
-            onClick={handleImportClick}
+            onClick={() => fileInputRef.current?.click()}
+            disabled={backupBusy}
             className="button-press px-4 py-2.5 rounded-2xl text-xs font-bold bg-[var(--bg-surface-elevated)] text-[var(--text-main)] border border-[var(--border-color)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
             Choose File
           </button>
-          <input ref={fileInputRef} type="file" accept="application/json" className="hidden" onChange={handleImportFile} />
+          <input ref={fileInputRef} type="file" accept=".habitline,.json" aria-label="Backup file" className="hidden" onChange={handleImportFile} />
+          {backup && (
+            <div className="mt-3 space-y-2 text-sm" aria-label="Backup preview">
+              <h4 className="font-bold">Backup preview</h4>
+              {backup.legacy ? (
+                <p>{backup.records} items in a legacy JSON file. Only habits, completions and relationships can transfer.</p>
+              ) : (
+                <>
+                  <p>Source {backup.preview.source}, exported {backup.preview.exportedAt}</p>
+                  <p>{Object.entries(backup.preview.counts).map(([type, count]) => type + ' ' + count).join(' · ')}</p>
+                  <p>{backup.preview.added} new, {backup.preview.matched} matching, {backup.preview.conflicts} conflicting. Replacement removes {backup.preview.replaceRemoves} current records.</p>
+                  <p>Accounts, credentials, social records, and {backup.preview.sharedChallenges} owned shared challenges stay here.</p>
+                  {backup.preview.protectedRemoval > 0 && <p>Replacement would remove habits referenced by protected records.</p>}
+                  {backup.preview.blocked.map(reason => <p key={reason}>{reason}</p>)}
+                  {backup.preview.mergeIssue && <p>Merge is unavailable. {backup.preview.mergeIssue}</p>}
+                  {backup.preview.conflictExamples.length > 0 && <p>{backup.preview.conflictExamples.join(', ')}</p>}
+                </>
+              )}
+              <div className="flex flex-wrap gap-3">
+                <button type="button" className="font-bold disabled:opacity-50" disabled={backupBusy || (!backup.legacy && !backup.preview.canMerge)}
+                  onClick={() => confirmBackup(false)}>Merge backup</button>
+                {!backup.legacy && (
+                  <button type="button" className="font-bold text-rose-500 disabled:opacity-50" disabled={backupBusy || !backup.preview.canReplace}
+                    onClick={() => setReplaceConfirmed(true)}>Replace tracker</button>
+                )}
+                <button type="button" disabled={backupBusy} onClick={() => { setBackup(null); setReplaceConfirmed(false) }}>Cancel</button>
+              </div>
+              {replaceConfirmed && (
+                <div className="space-y-2" role="group" aria-label="Confirm tracker replacement">
+                  <p>This replaces this account’s tracker data. A verified copy of its current tracker is kept for recovery.</p>
+                  <button type="button" className="font-bold text-rose-500" disabled={backupBusy}
+                    onClick={() => confirmBackup(true)}>Confirm replacement</button>
+                </div>
+              )}
+            </div>
+          )}
+          <button type="button" className="block mt-3 text-sm underline" disabled={backupBusy}
+            onClick={reportFailure(() => downloadBackup(true))}>Download latest recovery backup</button>
         </SettingsRow>
 
         <SettingsRow

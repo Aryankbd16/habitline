@@ -15,7 +15,7 @@ interface TrackerDao {
     @Query("SELECT * FROM profiles WHERE id = :id")
     fun profile(id: String): LocalProfile?
 
-    @Query("SELECT * FROM preferences WHERE profileId = :id")
+    @Query("SELECT * FROM preferences WHERE profileId = :id AND `key` NOT LIKE 'backup/%'")
     fun preferences(id: String): List<ProfilePreference>
 
     @Query("SELECT * FROM preferences WHERE profileId = :owner AND `key` = :key")

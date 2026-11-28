@@ -112,7 +112,8 @@ const personalizationOut = (value) => {
     areasOfFocus: Array.isArray(data.areasOfFocus) ? [...new Set(data.areasOfFocus.filter((area) => str(area, 80)))].slice(0, 30) : [],
   }
 }
-const habitOut = (row) => row && ({ id: row.id, userId: row.user_id, name: row.name, description: row.description, category: row.category, icon: row.icon, type: row.type, frequency: json(row.frequency, { type: 'daily' }), startDate: row.start_date, points: row.points, priority: row.priority, reminderTime: row.reminder_time, isArchived: Boolean(row.is_archived), createdAt: row.created_at, scheduleHistory: json(row.schedule_history, []), xpValue: row.xp_value ?? 10 })
+let readPortableHabit
+const habitOut = (row) => row && ({ id: row.id, userId: row.user_id, name: row.name, description: row.description, category: row.category, icon: row.icon, type: row.type, frequency: json(row.frequency, { type: 'daily' }), startDate: row.start_date, points: row.points, priority: row.priority, reminderTime: row.reminder_time, isArchived: Boolean(row.is_archived), createdAt: row.created_at, firstEffectiveOn: json(readPortableHabit?.get(row.user_id, row.id)?.value, {})?.firstEffectiveOn ?? null, scheduleHistory: json(row.schedule_history, []), xpValue: row.xp_value ?? 10 })
 const completionOut = (row) => row && ({ id: row.id, userId: row.user_id, habitId: row.habit_id, date: row.date, completedAt: row.completed_at, pointsEarned: row.points_earned })
 const relationshipOut = (row) => row && ({ id: row.id, userId: row.user_id, habitId: row.habit_id, relatedHabitId: row.related_habit_id, relationshipType: row.relationship_type, createdAt: row.created_at })
 const requireUser = (req, res, next) => {
@@ -186,6 +187,10 @@ const { game, challenges } = db.transaction(() => {
   return { game, challenges }
 })()
 
+require('./portable-migration.cjs').migratePortableBackup(db)
+readPortableHabit = db.prepare("SELECT value FROM portable_metadata WHERE user_id=? AND type='habit' AND record_id=?")
+require('./portable-backup.cjs').installPortableBackup(app, db, requireUser, Number(process.env.HABITLINE_XP_LEVEL_STEP ?? 100))
+
 app.get('/api/habits', requireUser, (req, res) => res.json({ habits: db.prepare('SELECT * FROM habits WHERE user_id = ? ORDER BY created_at').all(req.userId).map(habitOut) }))
 const habitDefaults = { xpValue: 10, description: '', category: 'General', icon: '⭐', frequency: { type: 'daily' }, priority: 'medium', reminderTime: null, isArchived: false, points: 0 }
 function validateHabit(habit) {
@@ -233,8 +238,10 @@ app.patch('/api/habits/:habitId', requireUser, (req, res) => {
   if (merged.isArchived !== current.isArchived || merged.startDate !== current.startDate || merged.points !== current.points ||
       JSON.stringify(merged.frequency) !== JSON.stringify(current.frequency)) {
     const lastChange = history.at(-1)?.until
-    if (lastChange && date < lastChange) throw invalid('The change date is earlier than the last schedule change.')
-    if (lastChange !== date) {
+    if ((lastChange && date < lastChange) || (current.firstEffectiveOn && date < current.firstEffectiveOn)) {
+      throw invalid('The change date is earlier than the last schedule change.')
+    }
+    if (lastChange !== date && (lastChange || current.firstEffectiveOn !== date)) {
       history.push({ until: date, startDate: current.startDate, frequency: current.frequency, isArchived: current.isArchived, points: current.points })
     }
   }
@@ -264,7 +271,7 @@ app.put('/api/completions', requireUser, (req, res) => {
     const habit = habitOut(row)
     const schedule = habit.scheduleHistory.find((item) => date < item.until) || habit
     const { frequency } = schedule
-    if (schedule.isArchived || date < schedule.startDate || (frequency.type === 'weekly' && frequency.days?.length && !frequency.days.includes(new Date(date).getUTCDay()))) {
+    if ((habit.firstEffectiveOn && date < habit.firstEffectiveOn) || schedule.isArchived || date < schedule.startDate || (frequency.type === 'weekly' && frequency.days?.length && !frequency.days.includes(new Date(date).getUTCDay()))) {
       throw invalid('This habit is not scheduled for that day.')
     }
     db.transaction(() => {
@@ -305,7 +312,7 @@ app.post('/api/data/import', requireUser, (req, res) => {
   const { habits = [], completions = [], relationships = [] } = req.body || {}
   if (![habits, completions, relationships].every(Array.isArray)) throw invalid('Invalid backup records.')
   const habitIds = new Map()
-  const timestamps = (value) => str(value, 40) && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : new Date().toISOString()
+  const timestamps = (value) => str(value, 40) && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null
   let habitsImported = 0
   let completionsImported = 0
   const insertRelationship = db.prepare('INSERT INTO habit_relationships VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, habit_id, related_habit_id) DO NOTHING')

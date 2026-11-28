@@ -12,8 +12,8 @@ android {
         applicationId = "com.habitline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4-native"
+        versionCode = 6
+        versionName = "1.5-backup"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -36,6 +36,7 @@ android {
         viewBinding = true
     }
     sourceSets.getByName("test").resources.srcDir("../../shared/fixtures")
+    sourceSets.getByName("androidTest").assets.srcDir("schemas")
 }
 
 kapt {

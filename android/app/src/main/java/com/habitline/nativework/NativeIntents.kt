@@ -10,12 +10,12 @@ import com.habitline.ui.MainActivity
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.UUID
 
 internal object NativeIntents {
     const val OPEN = "com.habitline.OPEN_HABIT"
     const val COMPLETE = "com.habitline.REMINDER_COMPLETE"
     private const val SCHEME = "habitline"
+    private val trackerId = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
 
     fun reminderUri(ticket: ReminderTicket): Uri = Uri.Builder().scheme(SCHEME).authority("reminder")
         .appendPath(ticket.habitId).appendPath(ticket.updatedAt).appendPath(ticket.day.toString())
@@ -74,7 +74,5 @@ internal object NativeIntents {
         uri?.takeIf { it.scheme == SCHEME && it.authority == authority && it.query == null && it.fragment == null }
             ?.pathSegments?.takeIf { it.size == count }
 
-    private fun validId(raw: String): String? = runCatching {
-        raw.takeIf { UUID.fromString(it).toString().equals(it, ignoreCase = true) }
-    }.getOrNull()
+    private fun validId(raw: String): String? = raw.takeIf(trackerId::matches)
 }

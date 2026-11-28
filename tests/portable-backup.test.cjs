@@ -1,0 +1,154 @@
+const assert = require('node:assert/strict')
+const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { test } = require('node:test')
+const Database = require('better-sqlite3')
+const { migratePortableBackup } = require('../server/portable-migration.cjs')
+const { portableBackup } = require('../server/portable-backup.cjs')
+const { pack, unpack, zip, hash, validate } = require('../server/portable-archive.cjs')
+const installProgress = require('../server/progress.cjs')
+const fixture = require('../shared/fixtures/stage-f1-portable-v1.json')
+const divergence = require('../shared/fixtures/stage-f1-goal-archive-review.json')
+const stamp = fixture.exportedAt
+const bytes = (rows = fixture.records) => pack(fixture.source, rows, stamp)
+const habitId = fixture.records[0].data.id
+const owner = 'owner-example'
+const outsider = 'other-example'
+
+function database() {
+  const db = new Database(':memory:')
+  db.pragma('foreign_keys=ON')
+  db.exec(readFileSync(join(__dirname, 'fixtures/laptop-stage-e.sql'), 'utf8'))
+  const user = db.prepare("INSERT INTO users VALUES (?,?,?,'private-password-test',NULL,'{}',?)")
+  user.run(owner, 'Owner', 'owner@example.invalid', stamp)
+  user.run(outsider, 'Other Account', 'other@example.invalid', stamp)
+  db.prepare('INSERT INTO sessions VALUES (?,?,?)').run('private-session-test', outsider, 4102444800000)
+  migratePortableBackup(db)
+  return db
+}
+const previewAndApply = (svc, archive, mode = 'merge', account = owner) =>
+  svc.apply(account, archive, svc.preview(account, archive).token, mode)
+const rowsOf = (b) => unpack(b).records
+
+test('portable codec rejects wrong digest, malformed framing, duplicates, invalid references and invalid versions', () => {
+  const original = bytes()
+  assert.deepEqual(rowsOf(original), fixture.records)
+  assert.deepEqual(rowsOf(bytes([])), [])
+  const altered = Buffer.from(original)
+  altered[90] ^= 1
+  assert.throws(() => unpack(altered), /checksum/)
+  assert.throws(() => unpack(original.subarray(0, original.length - 1)), /ZIP/)
+  assert.throws(() => unpack(zip([Buffer.from('{"format":"habitline-backup","version":2}'), Buffer.alloc(0)])), /version/)
+  assert.throws(() => unpack(zip([Buffer.from('{"format":"one","format":"habitline-backup","version":1}'), Buffer.alloc(0)])), /Duplicate/)
+  const manifest = { ...unpack(original).manifest, sha256: 'f'.repeat(64) }
+  const content = Buffer.from(fixture.records.map(row => JSON.stringify(row) + '\n').join(''))
+  assert.throws(() => unpack(zip([Buffer.from(JSON.stringify(manifest)), content])), /SHA-256/)
+  assert.throws(() => validate([...fixture.records, fixture.records[2]]), /Duplicate/)
+  assert.throws(() => validate([fixture.records[2]]), /invalid habit/)
+  const xpReversal = fixture.records.find(row => row.type === 'xp' && row.data.kind === 'reverse')
+  assert.throws(() => validate([xpReversal]), /original award/)
+})
+
+test('large archives remain exact and reject the record bound', () => {
+  const rows = Array.from({ length: 3500 }, (_, n) => ({
+    type: 'milestone', data: { ...fixture.records.find(row => row.type === 'milestone').data, subject: 'synthetic-' + n },
+  }))
+  assert.equal(rowsOf(bytes(rows)).length, 3500)
+  assert.throws(() => bytes(Array(20001).fill(rows[0])), /too many/)
+  assert.equal(hash(bytes()), fixture.wireSha256)
+})
+
+test('account-scoped merge is replay-safe and preserves no-XP marks, reversals, ownership and source fields', () => {
+  const db = database()
+  try {
+    const svc = portableBackup(db)
+    const original = bytes()
+    assert.equal(svc.preview(owner, original).added, fixture.records.length)
+    previewAndApply(svc, original)
+    assert.equal(svc.preview(owner, original).matched, fixture.records.length)
+    assert.equal(previewAndApply(svc, original).added, 0)
+    const exported = svc.export(owner)
+    assert.equal(exported.includes('private-password-test'), false)
+    assert.equal(exported.includes('private-session-test'), false)
+    assert.deepEqual(rowsOf(exported).map(({ type, data }) => ({ type, data })), fixture.records)
+    assert.ok(rowsOf(exported).every(row => row.origin?.installation === fixture.source.installation))
+    assert.equal(db.prepare('SELECT completed_at FROM completions WHERE id=?').get(fixture.records[2].data.id).completed_at, null)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM xp_events').get().n, 3)
+    assert.deepEqual(rowsOf(svc.export(outsider)), [])
+    assert.equal(svc.preview(outsider, original).canMerge, false)
+    const cross = svc.preview(owner, original).token
+    assert.throws(() => svc.apply(outsider, original, cross, 'merge'), /preview changed/)
+  } finally { db.close() }
+})
+
+test('an interrupted merge does not retain any imported rows or provenance', () => {
+  const db = database()
+  try {
+    const faulty = portableBackup(db, 100, (point) => {
+      if (point === 'xp') throw new Error('injected merge interruption')
+    })
+    assert.throws(() => previewAndApply(faulty, bytes()), /injected merge interruption/)
+    assert.deepEqual(rowsOf(portableBackup(db).export(owner)), [])
+    assert.equal(db.prepare('SELECT count(*) AS n FROM portable_metadata').get().n, 0)
+    assert.deepEqual(db.pragma('foreign_key_check'), [])
+  } finally { db.close() }
+})
+
+test('replacement, stale previews, protected shared links and failure-injected rollback preserve other accounts', () => {
+  const db = database()
+  try {
+    const svc = portableBackup(db)
+    const original = bytes()
+    previewAndApply(svc, original)
+    const empty = bytes([])
+    const stale = svc.preview(owner, empty)
+    db.prepare('UPDATE habits SET name=? WHERE id=?').run('Concurrent edit', habitId)
+    assert.throws(() => svc.apply(owner, empty, stale.token, 'replace'), /preview changed/)
+    const before = rowsOf(svc.export(owner))
+    const conflictingDeletion = bytes([{ type: 'delete', data: { entity: 'habit', id: habitId, at: stamp } }])
+    const deletionPreview = svc.preview(owner, conflictingDeletion)
+    assert.equal(deletionPreview.canReplace, false)
+    assert.match(deletionPreview.blocked.join(' '), /deletion record conflicts/)
+    assert.throws(() => svc.apply(owner, conflictingDeletion, deletionPreview.token, 'replace'), /conflicts/)
+
+    const faulty = portableBackup(db, 100, (point) => {
+      if (point === 'completion') throw new Error('injected write failure')
+    })
+    assert.throws(() => previewAndApply(faulty, empty, 'replace'), /injected/)
+    assert.deepEqual(rowsOf(svc.export(owner)), before)
+    assert.throws(() => svc.recovery(owner), /No tracker replacement/)
+
+    db.prepare("INSERT INTO challenges VALUES ('shared',?,'friends',NULL,'Shared','','2026-01-01','2026-01-05',1,'count',NULL)").run(owner)
+    db.prepare("INSERT INTO challenge_members VALUES ('shared',?,'active',NULL,NULL)").run(owner)
+    db.prepare("INSERT INTO challenge_habits VALUES ('shared',?,?)").run(owner, habitId)
+    assert.equal(svc.preview(owner, empty).protectedRemoval, 1)
+    assert.throws(() => previewAndApply(svc, empty, 'replace'), /conflicts/)
+    db.prepare("DELETE FROM challenges WHERE id='shared'").run()
+    previewAndApply(svc, empty, 'replace')
+    const recovery = svc.recovery(owner)
+    assert.deepEqual(rowsOf(recovery), before)
+    assert.throws(() => svc.recovery(outsider), /No tracker replacement/)
+    previewAndApply(svc, recovery, 'replace')
+    assert.deepEqual(rowsOf(svc.export(owner)), before)
+    assert.equal(db.prepare('SELECT token_hash FROM sessions WHERE user_id=?').get(outsider).token_hash, 'private-session-test')
+  } finally { db.close() }
+})
+
+test('the proposed post-archive goal rule is intentionally absent from F1 laptop behavior', () => {
+  const db = database()
+  try {
+    const svc = portableBackup(db)
+    previewAndApply(svc, bytes())
+    db.prepare('UPDATE habits SET is_archived=1 WHERE id=?').run(divergence.habit)
+    db.prepare('DELETE FROM completions WHERE habit_id=?').run(divergence.habit)
+    db.prepare('INSERT INTO completions VALUES (?,?,?,?,?,?)').run('historical-boundary',owner,divergence.habit,divergence.day,null,2)
+    const routes = new Map()
+    const app = Object.fromEntries(['get','post','patch','delete'].map(method =>
+      [method, (route, _auth, handler) => routes.set(method + route, handler)]))
+    installProgress({ app, db, requireUser: () => {}, localToday: () => divergence.today,
+      invalid: message => Error(message), id: () => 'goal-id', validDate: () => true })
+    routes.get('get/api/goals')({ userId: owner, query: {} }, { json(result) {
+      assert.equal(result.goals.find(g => g.id === divergence.goal).completed, divergence.expected.laptop)
+    } })
+  } finally { db.close() }
+})
