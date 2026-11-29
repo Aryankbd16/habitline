@@ -68,7 +68,7 @@ function limited() {
   }
 }
 
-function pairingService({ db, dataDir, clock = Date.now, adapter = network, devicePort = DEVICE_PORT, verifyCsr = readCsr }) {
+function pairingService({ db, dataDir, clock = Date.now, adapter = network, devicePort = DEVICE_PORT, verifyCsr = readCsr, observeDeviceTls }) {
   const store = pairingStore(db)
   const offers = new Map()
   const rates = { enrollment: limited(), device: limited() }
@@ -114,6 +114,7 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
         })
       })
     })
+    if (role === 'device') observeDeviceTls?.(server)
     server.maxConnections = 48
     server.maxRequestsPerSocket = 50
     server.on('connection', socket => {

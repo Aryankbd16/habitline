@@ -2,6 +2,7 @@ package com.habitline.pairing
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import java.util.Base64
@@ -14,6 +15,7 @@ import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder
 import java.io.File
+import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
@@ -131,6 +133,10 @@ internal data class PairLink(
     }
 }
 
+internal fun PrivateKey.keystoreDigests(): Set<String> =
+    KeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+        .getKeySpec(this, KeyInfo::class.java).digests.toSet()
+
 internal class DeviceKey(val privateKey: PrivateKey, val publicKey: PublicKey) {
     val identity: String get() = hash(publicKey.encoded)
 
@@ -182,13 +188,16 @@ internal class PairingIdentity(context: Context) {
         if (!store.containsAlias(alias)) {
             check(create && !linkFile.baseFile.exists()) { "Paired key is unavailable" }
             val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
-                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                // Conscrypt signs the TLS digest with NONEwithECDSA.
+                .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE)
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply { initialize(builder.build()) }
                 .generateKeyPair()
         }
         val key = store.getKey(alias, null) as? PrivateKey ?: error("Paired key is unavailable")
         val public = store.getCertificate(alias)?.publicKey ?: error("Paired key is unavailable")
         check(key.encoded == null) { "Keystore returned an exportable device key" }
+        if (KeyProperties.DIGEST_NONE !in key.keystoreDigests()) throw PairFailure("key_unavailable")
         return DeviceKey(key, public)
     }
 

@@ -55,6 +55,7 @@ cleanup() {
   for port in "${pairing_ports[@]}"; do adb reverse --remove "tcp:$port" >/dev/null 2>&1 || true; done
   if [[ -n "$pairing_pid" ]]; then kill "$pairing_pid" 2>/dev/null || true; fi
   adb logcat -d -b crash > "android/emulator-crash-$api.log" 2>&1 || true
+  adb logcat -d -s 'HabitlinePairingTest:I' '*:S' > "android/pairing-android-$api.log" 2>&1 || true
   kill "$emulator_pid" 2>/dev/null || true
 }
 trap cleanup EXIT

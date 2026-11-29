@@ -8,22 +8,40 @@ const { loadAuthorities, serverCertificate, fingerprint } = require('../../serve
 const DAY = 86_400_000
 const local = { name: 'Disposable emulator bridge', ip: '127.0.0.1', prefix: 24 }
 const account = 'emulator-fixture'
+const legacyAccount = 'emulator-legacy'
+
+function observeDeviceTls(server) {
+  const report = (stage, socket, error) => {
+    const peer = socket.getPeerCertificate?.()
+    console.log(JSON.stringify({ stage, protocol: socket.getProtocol?.(), cipher: socket.getCipher?.()?.name,
+      sharedSignatureAlgorithms: socket.getSharedSigalgs?.(), authorized: socket.authorized,
+      peerCertificateAvailable: Boolean(peer?.raw), code: error?.code }))
+  }
+  server.on('tlsClientError', (error, socket) => report('before-secure-connection', socket, error))
+  server.on('secureConnection', socket => report('secure-connection', socket))
+}
 
 async function main(directory) {
   const db = new Database(path.join(directory, 'emulator-pairing.db'))
   db.pragma('foreign_keys=ON')
-  db.exec("CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES ('emulator-fixture')")
+  db.exec('CREATE TABLE users(id TEXT PRIMARY KEY)')
+  for (const user of [account, legacyAccount]) db.prepare('INSERT INTO users VALUES (?)').run(user)
   let now = Date.now() - 6 * DAY
-  const service = pairingService({
-    db, dataDir: directory, clock: () => now, devicePort: 0,
+  const newService = () => pairingService({
+    db, dataDir: directory, clock: () => now, devicePort: 0, observeDeviceTls,
     adapter: {
       list: async () => [local], present: () => true,
       permits: (_, remote) => remote === '127.0.0.1',
     },
   })
-  await service.enable(account, { name: local.name, ip: local.ip })
+  const selection = { name: local.name, ip: local.ip }
+  let service = newService()
+  await service.enable(account, selection)
   const { manual, offer } = await service.start(account)
-  const payload = JSON.parse(Buffer.from(manual.split(':').at(-1), 'base64url'))
+  const decodeOffer = value => JSON.parse(Buffer.from(value.split(':').at(-1), 'base64url'))
+  const payload = decodeOffer(manual)
+  const legacy = await service.start(legacyAccount)
+  const legacyPayload = decodeOffer(legacy.manual)
   const authority = await loadAuthorities(path.join(directory, 'pairing-identity'), now)
   const tls = await serverCertificate(authority.server, local.ip, now)
   const wrongSan = await serverCertificate(authority.server, '127.0.0.2', now)
@@ -36,6 +54,7 @@ async function main(directory) {
     }
     try {
       if (req.method === 'GET' && req.url === '/offer') return reply(200, payload)
+      if (req.method === 'GET' && req.url === '/legacy-offer') return reply(200, legacyPayload)
       if (req.method !== 'POST') return reply(404, {})
       const parts = []
       let received = 0
@@ -46,7 +65,22 @@ async function main(directory) {
       }
       const body = JSON.parse(Buffer.concat(parts))
       if (req.url === '/approve') service.approve(account, offer.id, body)
+      else if (req.url === '/legacy-approve') service.approve(legacyAccount, legacy.offer.id, body)
+      else if (req.url === '/legacy-cancel') service.cancel(legacyAccount, legacy.offer.id)
+      else if (req.url === '/foreign-revoke') service.revoke(legacyAccount, body.id)
       else if (req.url === '/revoke') service.revoke(account, body.id)
+      else if (req.url === '/restart') {
+        service.close()
+        service = newService()
+        try { await service.enable(account, selection) } catch (error) {
+          if (error.pairingCode !== 'busy') throw error
+        }
+        const deadline = Date.now() + 4000
+        while ((await service.summary(account)).state !== 'available') {
+          if (Date.now() >= deadline) throw new Error('Fixture listener did not restart')
+          await new Promise(resolve => setTimeout(resolve, 25))
+        }
+      }
       else if (req.url === '/advance') now += 5.5 * DAY
       else if (req.url === '/wrong-san') control.setSecureContext({ ...wrongSan, minVersion: 'TLSv1.2' })
       else return reply(404, {})

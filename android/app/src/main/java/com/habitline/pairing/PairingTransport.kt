@@ -22,10 +22,18 @@ import javax.net.ssl.X509TrustManager
 
 internal class PairFailure(val code: String) : Exception(code)
 
-private class PairKeyManager(private val key: DeviceKey, private val chain: Array<X509Certificate>) : X509ExtendedKeyManager() {
-    private fun permitted(types: Array<out String>?, issuers: Array<out Principal>?) =
-        types?.any { it == "EC" || it.startsWith("EC_") } == true &&
-            (issuers.isNullOrEmpty() || issuers.any { it == chain.last().subjectX500Principal })
+internal class PairKeyManager(
+    private val key: DeviceKey,
+    private val chain: Array<X509Certificate>,
+    private val reportTls: ((String) -> Unit)? = null
+) : X509ExtendedKeyManager() {
+    private fun permitted(types: Array<out String>?, issuers: Array<out Principal>?): Boolean {
+        val issuerMatches = issuers.isNullOrEmpty() || issuers.any { it == chain.last().subjectX500Principal }
+        val accepted = types?.any { it == "EC" || it.startsWith("EC_") } == true && issuerMatches
+        reportTls?.invoke("keyTypes=${types.orEmpty().joinToString()} issuerCount=${issuers?.size ?: 0} " +
+            "issuerMatches=$issuerMatches alias=${if (accepted) "habitline" else "none"}")
+        return accepted
+    }
     override fun getClientAliases(type: String?, issuers: Array<out Principal>?) =
         if (type != null && permitted(arrayOf(type), issuers)) arrayOf("habitline") else null
     override fun chooseClientAlias(types: Array<out String>?, issuers: Array<out Principal>?, socket: java.net.Socket?) =
@@ -33,7 +41,11 @@ private class PairKeyManager(private val key: DeviceKey, private val chain: Arra
     override fun chooseEngineClientAlias(types: Array<out String>?, issuers: Array<out Principal>?, engine: javax.net.ssl.SSLEngine?) =
         if (permitted(types, issuers)) "habitline" else null
     override fun getCertificateChain(alias: String?) = if (alias == "habitline") chain.clone() else null
-    override fun getPrivateKey(alias: String?): PrivateKey? = key.privateKey.takeIf { alias == "habitline" }
+    override fun getPrivateKey(alias: String?): PrivateKey? {
+        val selected = key.privateKey.takeIf { alias == "habitline" }
+        reportTls?.invoke("privateKeyReturned=${selected != null}")
+        return selected
+    }
     override fun getServerAliases(type: String?, issuers: Array<out Principal>?) = null
     override fun chooseServerAlias(type: String?, issuers: Array<out Principal>?, socket: java.net.Socket?) = null
 }
@@ -63,7 +75,10 @@ internal fun pinnedServerTrust(ca: String, fingerprint: String, ip: String): X50
     }
 }
 
-internal class PairingTransport(private val connect: (URL) -> HttpsURLConnection) {
+internal class PairingTransport(
+    private val reportTls: ((String) -> Unit)? = null,
+    private val connect: (URL) -> HttpsURLConnection
+) {
     private val gson = Gson()
 
     fun enrollment(offer: PairOffer, action: String, data: Map<String, Any>): JsonObject {
@@ -72,10 +87,10 @@ internal class PairingTransport(private val connect: (URL) -> HttpsURLConnection
     }
 
     fun status(link: PairLink, device: DeviceKey): JsonObject =
-        request(link.ip, link.port, "/v1/device/status", link.serverCa, link.serverFingerprint, null, PairKeyManager(device, link.chain(device.publicKey)))
+        request(link.ip, link.port, "/v1/device/status", link.serverCa, link.serverFingerprint, null, PairKeyManager(device, link.chain(device.publicKey), reportTls))
 
     fun renew(link: PairLink, device: DeviceKey): JsonObject =
-        request(link.ip, link.port, "/v1/device/renew", link.serverCa, link.serverFingerprint, emptyMap(), PairKeyManager(device, link.chain(device.publicKey)))
+        request(link.ip, link.port, "/v1/device/renew", link.serverCa, link.serverFingerprint, emptyMap(), PairKeyManager(device, link.chain(device.publicKey), reportTls))
 
     private fun request(
         ip: String, port: Int, path: String, ca: String, fingerprint: String, body: Map<String, Any>?,
@@ -103,6 +118,7 @@ internal class PairingTransport(private val connect: (URL) -> HttpsURLConnection
                 connection.outputStream.use { it.write(payload) }
             }
             val code = connection.responseCode
+            reportTls?.invoke("cipher=${connection.cipherSuite} status=$code")
             if (code !in 200..299) {
                 val error = connection.errorStream?.use { stream ->
                     runCatching { parseObject(readBounded(stream)).text("code") }.getOrNull()
