@@ -73,15 +73,40 @@ def input_text(resource, text, expected, *, scroll=False):
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
 
 
+def route_lookup(family, address):
+    result = subprocess.run(
+        ["adb", "shell", "ip", family, "route", "get", address],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10, check=False,
+    )
+    return result.returncode, result.stdout.strip()
+
+
 def offline():
-    expected = {"airplane_mode_on": "1", "wifi_on": "0", "mobile_data": "0"}
+    expected = {"airplane_mode_on": "1", "wifi_on": "0"}
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        actual = {key: adb("shell", "settings", "get", "global", key).strip() for key in expected}
-        if actual == expected:
+        settings = {key: adb("shell", "settings", "get", "global", key).strip() for key in expected}
+        connectivity = adb("shell", "dumpsys", "connectivity")
+        default = re.search(r"^[ \t]*Active default network:[ \t]*(.*)$", connectivity, re.M)
+        networks = re.search(r"^[ \t]*Current Networks:\s*$(.*?)^[ \t]*Status for known UIDs:",
+                             connectivity, re.M | re.S)
+        routes = [route_lookup("-4", "192.0.2.1"), route_lookup("-6", "2001:db8::1")]
+        # Android can store the mobile-data preference per subscription. Verify
+        # effective Android connectivity and kernel routing independently.
+        if (settings == expected and default and default[1].strip() == "none"
+                and networks and not networks[1].strip()
+                and all(code == 2 and "Network is unreachable" in output for code, output in routes)):
             return
         time.sleep(0.5)
-    raise AssertionError(f"Emulator radios were not disabled: {actual}")
+    mobile = [line for line in adb("shell", "settings", "list", "global").splitlines()
+              if re.match(r"mobile_data[0-9]*=", line)]
+    with open("android/emulator-connectivity-34.log", "w", encoding="utf-8") as out:
+        out.write(f"Settings: {settings}, mobile data preferences: {mobile}\n")
+        out.write(f"IPv4 and IPv6 route checks: {routes}\n")
+        out.write(connectivity)
+        out.write("\n" + adb("shell", "ip", "link", "show"))
+    raise AssertionError(f"Emulator is not verifiably offline: {settings}, mobile={mobile}, "
+                         f"default={default[1] if default else 'unknown'}, routes={routes}")
 
 
 def verify_upgrade():
@@ -200,8 +225,14 @@ def verify_core():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify-upgrade", action="store_true")
-    if parser.parse_args().verify_upgrade:
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--verify-upgrade", action="store_true")
+    options.add_argument("--verify-offline", action="store_true")
+    args = parser.parse_args()
+    if args.verify_upgrade:
         verify_upgrade()
+    elif args.verify_offline:
+        offline()
+        print("API 34 emulator is offline: airplane mode, Wi-Fi off and no usable networks or routes.")
     else:
         verify_core()

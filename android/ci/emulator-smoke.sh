@@ -40,9 +40,19 @@ for ((attempt=0; attempt<90; attempt++)); do
   if [[ "$(adb get-state 2>/dev/null || true)" == device ]]; then break; fi
   sleep 2
 done
-[[ "$(adb get-state)" == device ]]
-timeout 240 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
-[[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$api" ]]
+if [[ "$(adb get-state)" != device ]]; then
+  echo "API $api emulator never became available to ADB." >&2
+  exit 1
+fi
+if ! timeout 240 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'; then
+  echo "API $api emulator did not complete boot." >&2
+  exit 1
+fi
+actual_api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+if [[ "$actual_api" != "$api" ]]; then
+  echo "Expected API $api but booted API $actual_api." >&2
+  exit 1
+fi
 adb shell wm dismiss-keyguard
 adb shell wm size 1080x1920
 adb shell wm density 360
@@ -114,69 +124,92 @@ if [[ "$api" == 26 ]]; then
   python3 android/ci/verify-instrumentation.py "$api" android/app/build/outputs/androidTest-results/connected/debug
   exit 0
 fi
-adb install "$BASELINE_APK"
-adb shell cmd connectivity airplane-mode enable
-[[ "$(adb shell settings get global airplane_mode_on | tr -d '\r')" == 1 ]]
-adb shell svc wifi disable
-adb shell svc data disable
-status=0
-if python3 android/ci/prototype_smoke.py; then
-  adb shell am force-stop com.habitline
-  adb exec-out run-as com.habitline cat shared_prefs/habitline_store.xml > "$RUNNER_TEMP/before-upgrade.xml"
-else
-  status=1
-fi
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-if [[ -f "$RUNNER_TEMP/before-upgrade.xml" ]]; then
-  python3 android/ci/stage_c_smoke.py --verify-upgrade || status=1
-  adb exec-out run-as com.habitline cat shared_prefs/habitline_store.xml > "$RUNNER_TEMP/after-upgrade.xml"
-  cmp "$RUNNER_TEMP/before-upgrade.xml" "$RUNNER_TEMP/after-upgrade.xml" || status=1
-fi
-adb uninstall com.habitline
-adb install android/app/build/outputs/apk/debug/app-debug.apk
-if ! python3 android/ci/stage_c_smoke.py; then
-  adb exec-out screencap -p > android/stage-c-emulator.png || true
-  status=1
-fi
-adb uninstall com.habitline
-adb install "$STAGE_C_APK"
-if python3 android/ci/stage_d_smoke.py --seed-stage-c; then
-  adb shell am force-stop com.habitline
-  adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-  if ! python3 android/ci/stage_d_smoke.py; then
-    adb exec-out screencap -p > android/stage-d-emulator.png || true
-    status=1
+require_step() {
+  local description=$1 result
+  shift
+  if "$@"; then return 0; else result=$?; fi
+  echo "API 34 $description failed (exit $result)." >&2
+  exit "$result"
+}
+
+run_smoke() {
+  local stage=$1 description=$2 result
+  shift 2
+  if python3 "$@"; then return 0; else result=$?; fi
+  adb exec-out screencap -p > "android/$stage-emulator.png" || true
+  echo "API 34 $description failed (exit $result). See the first error above." >&2
+  exit "$result"
+}
+
+wait_for_package_manager() {
+  timeout 60 bash -c 'until adb shell pm path android | grep -q "^package:"; do sleep 2; done'
+}
+
+require_step "package-manager readiness" wait_for_package_manager
+require_step "airplane-mode control" adb shell cmd connectivity airplane-mode enable
+require_step "Wi-Fi control" adb shell svc wifi disable
+require_step "mobile-data control" adb shell svc data disable
+require_step "offline emulator setup" python3 android/ci/stage_c_smoke.py --verify-offline
+
+debug_apk=android/app/build/outputs/apk/debug/app-debug.apk
+require_step "prototype APK installation" adb install "$BASELINE_APK"
+require_step "prototype application smoke" python3 android/ci/prototype_smoke.py
+require_step "prototype stop before upgrade" adb shell am force-stop com.habitline
+require_step "prototype seed capture" adb exec-out run-as com.habitline cat shared_prefs/habitline_store.xml > "$RUNNER_TEMP/before-upgrade.xml"
+require_step "prototype upgrade APK installation" adb install -r "$debug_apk"
+run_smoke stage-c "prototype application upgrade" android/ci/stage_c_smoke.py --verify-upgrade
+require_step "post-upgrade seed capture" adb exec-out run-as com.habitline cat shared_prefs/habitline_store.xml > "$RUNNER_TEMP/after-upgrade.xml"
+require_step "prototype seed preservation" cmp "$RUNNER_TEMP/before-upgrade.xml" "$RUNNER_TEMP/after-upgrade.xml"
+
+require_step "uninstall before Stage C smoke" adb uninstall com.habitline
+require_step "Stage C smoke APK installation" adb install "$debug_apk"
+run_smoke stage-c "Stage C application smoke" android/ci/stage_c_smoke.py
+
+require_step "uninstall before Stage C seed" adb uninstall com.habitline
+require_step "Stage C seed APK installation" adb install "$STAGE_C_APK"
+run_smoke stage-d "Stage C seed verification" android/ci/stage_d_smoke.py --seed-stage-c
+require_step "Stage C stop before upgrade" adb shell am force-stop com.habitline
+require_step "Stage C upgrade APK installation" adb install -r "$debug_apk"
+run_smoke stage-d "Stage D application upgrade" android/ci/stage_d_smoke.py
+
+require_step "uninstall before Stage D seed" adb uninstall com.habitline
+require_step "Stage D seed APK installation" adb install "$STAGE_D_APK"
+run_smoke stage-e "Stage D seed verification" android/ci/stage_e_smoke.py --seed-stage-d
+require_step "Stage D stop before upgrade" adb shell am force-stop com.habitline
+require_step "Stage D upgrade APK installation" adb install -r "$debug_apk"
+run_smoke stage-e "Stage E application upgrade" android/ci/stage_e_smoke.py
+
+require_step "emulator reboot" adb reboot
+require_step "ADB readiness after reboot" timeout 90 adb wait-for-device
+require_step "boot completion after reboot" timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+require_step "package-manager readiness after reboot" wait_for_package_manager
+require_step "dismiss keyguard after reboot" adb shell wm dismiss-keyguard
+require_step "WorkManager registration after reboot" timeout 70 bash -c 'until adb shell dumpsys jobscheduler | grep -F "com.habitline/androidx.work.impl.background.systemjob.SystemJobService" > /dev/null; do sleep 2; done'
+run_smoke stage-e "Stage E application smoke after reboot" android/ci/stage_e_smoke.py --after-reboot
+
+verify_permission_target() {
+  local expected installed version_code
+  [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 34 ]] || return 1
+  expected=$("$ANDROID_HOME/build-tools/${BUILD_TOOLS:-34.0.0}/aapt" dump badging "$debug_apk") || return
+  version_code=$(sed -n "s/^package: name='com.habitline' versionCode='\([0-9][0-9]*\)'.*/\1/p" <<< "$expected")
+  [[ -n "$version_code" ]] || return 1
+  installed=$(adb shell dumpsys package com.habitline | tr -d '\r') || return
+  if ! grep -Eq "^[[:space:]]*versionCode=$version_code([[:space:]]|$)" <<< "$installed" ||
+     ! grep -Eq '^[[:space:]]+android\.permission\.POST_NOTIFICATIONS[[:space:]]*$' <<< "$installed"; then
+    echo "Installed com.habitline must match debug APK versionCode $version_code and request POST_NOTIFICATIONS." >&2
+    return 1
   fi
-else
-  status=1
-fi
-adb uninstall com.habitline
-adb install "$STAGE_D_APK"
-if python3 android/ci/stage_e_smoke.py --seed-stage-d; then
-  adb shell am force-stop com.habitline
-  adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-  if python3 android/ci/stage_e_smoke.py; then
-    adb reboot
-    timeout 90 adb wait-for-device
-    timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
-    adb shell wm dismiss-keyguard
-    if ! timeout 70 bash -c 'until adb shell dumpsys jobscheduler | grep -F "com.habitline/androidx.work.impl.background.systemjob.SystemJobService" > /dev/null; do sleep 2; done'; then
-      echo 'No Habitline WorkManager system job was registered after reboot.' >&2
-      status=1
-    fi
-    python3 android/ci/stage_e_smoke.py --after-reboot || status=1
-  else
-    adb exec-out screencap -p > android/stage-e-emulator.png || true
-    status=1
-  fi
-else
-  status=1
-fi
-enable_widget_binding
-adb shell pm grant com.habitline android.permission.POST_NOTIFICATIONS
+}
+require_step "notification permission target validation" verify_permission_target
+require_step "widget binding grant" enable_widget_binding
+require_step "notification permission grant" adb shell pm grant com.habitline android.permission.POST_NOTIFICATIONS
 # Gradle uses the same hosted debug certificate that signed both APKs.
 unset ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME
 start_pairing_fixture
-android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest "${pairing_args[@]}" || status=1
-python3 android/ci/verify-instrumentation.py "$api" android/app/build/outputs/androidTest-results/connected/debug || status=1
+status=0
+android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest "${pairing_args[@]}" || status=$?
+python3 android/ci/verify-instrumentation.py "$api" android/app/build/outputs/androidTest-results/connected/debug || {
+  result=$?
+  if [[ "$status" == 0 ]]; then status=$result; fi
+}
 exit "$status"
