@@ -14,9 +14,13 @@ The checkpoint is on `habitline_checkpointBranch`, based on verified F1 commit `
 | Edge and production build | Passed locally. The Edge test verified the laptop pairing entry point and existing backup, tracker and social behavior. Vite reported its existing bundle-size warning. |
 | Static checks | AAPT2 resource compilation, GitHub Actions validation, emulator script syntax, and Git whitespace checks passed. |
 
+## Local security audit
+
+The subsequent focused audit passed **30 web/backend tests**, including nine pairing/security cases, and **24 Android JVM tests**. Edge, production web build, Kotlin source checks, workflow validation and resource compilation also passed. [Local security audit](STAGE-F2-SECURITY-AUDIT.md).
+
 ## Hosted verification
 
-F2 has no hosted run at this review checkpoint. The workflow retains the F1 offline upgrade, Room and Stage E notification and reboot coverage. It adds a real Keystore test to the expected API 26 suite of 8 and API 34 suite of 17. The emulator verifies the Android implementation through an isolated `adb reverse` bridge. That fixture does not exercise Wi-Fi interface selection, a physical camera, or a real access point.
+F2 has no hosted run at this review checkpoint. The workflow retains the F1 offline upgrade, Room and Stage E notification and reboot coverage. It adds a real Keystore test to the expected API 26 suite of 8 and API 34 suite of 17. The emulator verifies the Android implementation through an isolated `adb reverse` bridge. Both emulator steps require the F2 Keystore case and the selected F1 and native regression cases in the instrumentation XML. The bridge verifies Android's actual TLS stack and Keystore. Wi-Fi route selection, camera and access-point conditions remain physical-device checks.
 
 The configured debug app is `com.habitline` version `1.6-pairing`, version code 7, minimum API 26, target API 34. Source adds Internet, declares access to network state, and requests optional camera access for QR scanning. Source disables cleartext traffic. The hosted workflow checks the packaged manifest and signature, writes checksums for Android report members, and publishes both archive digests. F2 Android lint, API 26 and 34 test counts, APK signature and SHA-256, and hosted artifact links remain pending. The last verified lint baseline is **0 errors and 39 warnings** in F1.
 

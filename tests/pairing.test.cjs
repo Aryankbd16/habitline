@@ -11,7 +11,8 @@ require('reflect-metadata')
 const { Pkcs10CertificateRequestGenerator } = require('@peculiar/x509')
 const { pairingService } = require('../server/pairing.cjs')
 const { browserBoundary, privateIp, sameSubnet } = require('../server/pairing-network.cjs')
-const { fingerprint, token, JWS_HEADER, loadAuthorities, clientCertificate } = require('../server/pairing-certificates.cjs')
+const { canonicalDeviceKey, fingerprint, token, JWS_HEADER, loadAuthorities, clientCertificate, readCsr } = require('../server/pairing-certificates.cjs')
+const { pairingStore } = require('../server/pairing-store.cjs')
 
 const DAY = 86_400_000
 const profile = crypto.randomUUID()
@@ -43,7 +44,7 @@ async function device() {
   }
 }
 
-async function fixture() {
+async function fixture(verifyCsr) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'habitline-f2-tls-'))
   const db = new Database(path.join(directory, 'fixture.db'))
   db.pragma('foreign_keys=ON')
@@ -51,18 +52,25 @@ async function fixture() {
   db.prepare('INSERT INTO users VALUES (?)').run(owner)
   db.prepare('INSERT INTO users VALUES (?)').run(other)
   let present = true
-  let now = Date.now() - 6 * DAY
+  let onPresenceCheck
+  let now = Math.floor(Date.now() / 1000) * 1000 + 321 - 6 * DAY
   const adapter = {
     async list() { return present ? [selected] : [] },
-    present: () => present,
+    present() {
+      const callback = onPresenceCheck
+      onPresenceCheck = undefined
+      callback?.()
+      return present
+    },
     permits: (_, remote) => remote === '127.0.0.1',
   }
-  const init = () => pairingService({ db, dataDir: directory, adapter, devicePort: 0, clock: () => now })
+  const init = () => pairingService({ db, dataDir: directory, adapter, devicePort: 0, clock: () => now, verifyCsr })
   let service = init()
   await service.enable(owner, { name: selected.name, ip: selected.ip })
   return {
     db, directory, get service() { return service }, advance(ms) { now += ms }, now: () => now,
     disconnect() { present = false },
+    nextPresenceCheck() { return new Promise(resolve => { onPresenceCheck = resolve }) },
     async restart() {
       service.close()
       service = init()
@@ -80,7 +88,7 @@ async function fixture() {
 }
 
 function send(offer, role, suffix, body, settings = {}) {
-  const { ca, ...options } = settings
+  const { ca, beforeBodyCompletes, ...options } = settings
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
     const request = https.request({
@@ -97,7 +105,10 @@ function send(offer, role, suffix, body, settings = {}) {
     })
     request.setTimeout(3500, () => request.destroy(new Error('request timeout')))
     request.on('error', reject)
-    request.end(payload)
+    if (beforeBodyCompletes) {
+      request.write(payload.subarray(0, 1))
+      beforeBodyCompletes.then(() => request.end(payload.subarray(1)), error => request.destroy(error))
+    } else request.end(payload)
   })
 }
 
@@ -107,11 +118,15 @@ async function start(service, account = owner) {
   return JSON.parse(Buffer.from(manual.split(':').at(-1), 'base64url'))
 }
 
-async function claim(offer, client, override = {}, repeat = false) {
+async function claimBody(offer, client) {
   const challenge = await send(offer, 'pair', 'challenge', { offer: offer.offer, secret: offer.secret })
   assert.equal(challenge.status, 200)
-  const body = { offer: offer.offer, secret: offer.secret, installation: client.installation, profile, name: 'Test Android',
-    csr: client.csr, proof: client.proof(offerFields(offer, 'claim', challenge.body.nonce, client)), ...override }
+  return { offer: offer.offer, secret: offer.secret, installation: client.installation, profile, name: 'Test Android',
+    csr: client.csr, proof: client.proof(offerFields(offer, 'claim', challenge.body.nonce, client)) }
+}
+
+async function claim(offer, client, override = {}, repeat = false) {
+  const body = { ...await claimBody(offer, client), ...override }
   const requests = [send(offer, 'pair', 'claim', body)]
   if (repeat) requests.push(send(offer, 'pair', 'claim', body))
   const results = await Promise.all(requests)
@@ -146,7 +161,9 @@ test('pairing uses verified TLS, explicit approval, mTLS activation, renewal, ac
     assert.equal((await f.service.summary(owner)).devices[0].paired, null)
     assert.deepEqual((await f.service.summary(other)).devices, [])
     await assert.rejects(send(offer, 'device', 'status'))
+    await assert.rejects(send(offer, 'device', 'renew', {}))
     const auth = client.credential(issued.certificate, issued.issuer)
+    assert.equal((await send(offer, 'device', 'renew', {}, auth)).status, 403)
     const linked = await send(offer, 'device', 'status', undefined, auth)
     assert.equal(linked.body.id, issued.id)
     assert.equal(linked.body.identity, accepted.body.identity)
@@ -217,6 +234,139 @@ test('enrollment rejects mismatched trust, SAN, proof, unregistered credentials,
     f.disconnect()
     assert.equal((await send(disconnected, 'pair', 'challenge', { offer: disconnected.offer, secret: disconnected.secret })).body.code, 'interface_lost')
     assert.deepEqual((await f.service.summary(owner)).devices, [])
+  } finally { await f.close() }
+})
+
+async function provision(service, offer, client) {
+  const { claim: accepted } = await claim(offer, client)
+  assert.equal(accepted.status, 200)
+  const claimId = accepted.body.claim
+  service.approve(owner, offer.offer, { code: accepted.body.code, claim: claimId })
+  const nonce = (await send(offer, 'pair', 'collection', { claim: claimId })).body.nonce
+  const proof = client.proof(offerFields(offer, 'collect', nonce, client, claimId))
+  const certificate = await send(offer, 'pair', 'certificate', { claim: claimId, proof })
+  assert.equal(certificate.status, 200)
+  const { id, issuer, certificate: leaf } = certificate.body
+  const credential = client.credential(leaf, issuer)
+  const deadline = Date.parse(new crypto.X509Certificate(credential.cert).validTo)
+  return { id, credential, deadline }
+}
+
+test('device identity is canonical across P-256 point encodings and earlier records retain their exclusivity', async () => {
+  const f = await fixture()
+  try {
+    const client = await device()
+    const publicKey = crypto.createPublicKey(client.privateKey)
+    const standard = publicKey.export({ format: 'der', type: 'spki' })
+    const compressedPoint = crypto.ECDH.convertKey(standard.subarray(-65), 'prime256v1', undefined, undefined, 'compressed')
+    // Standard DER P-256 SPKI header for a 33-byte compressed test point.
+    const compressed = Buffer.concat([Buffer.from('3039301306072a8648ce3d020106082a8648ce3d030107032200', 'hex'), compressedPoint])
+    const alternate = crypto.createPublicKey({ key: compressed, format: 'der', type: 'spki' })
+    assert.notDeepEqual(compressed, standard)
+    assert.equal(canonicalDeviceKey(alternate).identity, canonicalDeviceKey(publicKey).identity)
+    const store = pairingStore(f.db)
+    const authority = await loadAuthorities(path.join(f.directory, 'pairing-identity'), f.now())
+    const certificate = await clientCertificate(authority.client, publicKey, f.now())
+    const details = { name: 'Previously paired device', account: owner, profile, expires: f.now() + 5000 }
+    const earlier = store.reserve({ ...details, installation: client.installation,
+      identity: fingerprint(compressed), publicDer: compressed.toString('base64url') }, certificate, f.now())
+    assert.ok(earlier)
+    const reissued = await clientCertificate(authority.client, publicKey, f.now())
+    const canonical = canonicalDeviceKey(publicKey)
+    assert.equal(store.reserve({ ...details, account: other, installation: crypto.randomUUID(),
+      identity: canonical.identity, publicDer: standard.toString('base64url') }, reissued, f.now()), null)
+    assert.equal(store.list(owner, f.now())[0].identity, fingerprint(compressed))
+    assert.deepEqual(store.list(other, f.now()), [])
+  } finally { await f.close() }
+})
+
+test('disabling pairing after restart invalidates an already issued provisional certificate', async () => {
+  const f = await fixture()
+  try {
+    const offer = await start(f.service)
+    const { id, credential } = await provision(f.service, offer, await device())
+    await f.restart()
+    assert.equal((await f.service.summary(owner)).devices[0].paired, null)
+    await f.service.disable(owner)
+    await f.service.enable(owner, { name: selected.name, ip: selected.ip })
+    offer.device = (await f.service.summary(owner)).selected.port
+    const denied = await send(offer, 'device', 'status', undefined, credential)
+    assert.equal(denied.status, 403)
+    assert.equal(denied.body.code, 'revoked')
+    assert.equal((await f.service.summary(owner)).devices.find(row => row.id === id).paired, null)
+  } finally { await f.close() }
+})
+
+test('an in-flight enrollment request is refused when the selected interface disappears', async () => {
+  const f = await fixture()
+  try {
+    const offer = await start(f.service)
+    const entered = f.nextPresenceCheck()
+    const response = await send(offer, 'pair', 'challenge', { offer: offer.offer, secret: offer.secret }, {
+      beforeBodyCompletes: entered.then(() => f.disconnect()),
+    })
+    assert.equal(response.status, 403)
+    assert.equal(response.body.code, 'interface_lost')
+    assert.deepEqual((await f.service.summary(owner)).devices, [])
+  } finally { await f.close() }
+})
+
+test('late validation cannot charge a pending approval for a stale enrollment request', { timeout: 15_000 }, async () => {
+  let entered, release
+  const ready = new Promise(resolve => { entered = resolve })
+  const finish = new Promise(resolve => { release = resolve })
+  const first = await device()
+  const second = await device()
+  const f = await fixture(async input => {
+    const verified = await readCsr(input)
+    if (input === first.csr) { entered(); await finish }
+    return verified
+  })
+  try {
+    const offer = await start(f.service)
+    const input = await claimBody(offer, first)
+    const stale = send(offer, 'pair', 'claim', { ...input, proof: second.proof(['different context']) })
+    await ready
+    const { claim: accepted } = await claim(offer, second)
+    assert.equal(accepted.status, 200)
+    release()
+    assert.equal((await stale).body.code, 'offer_unavailable')
+    f.service.approve(owner, offer.offer, { code: accepted.body.code, claim: accepted.body.claim })
+    assert.equal((await f.service.summary(owner)).offers[0].state, 'approved')
+  } finally { release(); await f.close() }
+})
+
+test('an authenticated connection loses access at the encoded certificate expiry', async () => {
+  const f = await fixture()
+  const keep = new https.Agent({ keepAlive: true })
+  try {
+    const offer = await start(f.service)
+    const { credential, deadline } = await provision(f.service, offer, await device())
+    const first = await send(offer, 'device', 'status', undefined, { ...credential, agent: keep })
+    assert.equal(first.body.expires, deadline)
+    f.advance(deadline - f.now())
+    const expired = await send(offer, 'device', 'status', undefined, { ...credential, agent: keep })
+    assert.equal(expired.socket, first.socket)
+    assert.equal(expired.body.code, 'expired')
+    assert.equal(expired.status, 403)
+  } finally { keep.destroy(); await f.close() }
+})
+
+test('enrollment and authenticated connections use independent request budgets', async () => {
+  const f = await fixture()
+  try {
+    const active = await start(f.service)
+    const { credential } = await provision(f.service, active, await device())
+    assert.equal((await send(active, 'device', 'status', undefined, credential)).status, 200)
+    const offer = await start(f.service, other)
+    let response
+    for (let i = 0; i <= 61; i++) {
+      response = await send(offer, 'pair', 'challenge', { offer: offer.offer, secret: offer.secret })
+      if (response.status === 429) break
+      assert.equal(response.status, 200)
+    }
+    assert.equal(response.status, 429)
+    assert.equal((await send(active, 'device', 'status', undefined, credential)).status, 200)
   } finally { await f.close() }
 })
 

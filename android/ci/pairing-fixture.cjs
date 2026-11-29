@@ -26,6 +26,7 @@ async function main(directory) {
   const payload = JSON.parse(Buffer.from(manual.split(':').at(-1), 'base64url'))
   const authority = await loadAuthorities(path.join(directory, 'pairing-identity'), now)
   const tls = await serverCertificate(authority.server, local.ip, now)
+  const wrongSan = await serverCertificate(authority.server, '127.0.0.2', now)
   // This controller exists only in CI on a loopback fixture database.
   // It drives the real administrator methods after the test device supplies its comparison code.
   const control = https.createServer({ ...tls, minVersion: 'TLSv1.2' }, async (req, res) => {
@@ -47,6 +48,7 @@ async function main(directory) {
       if (req.url === '/approve') service.approve(account, offer.id, body)
       else if (req.url === '/revoke') service.revoke(account, body.id)
       else if (req.url === '/advance') now += 5.5 * DAY
+      else if (req.url === '/wrong-san') control.setSecureContext({ ...wrongSan, minVersion: 'TLSv1.2' })
       else return reply(404, {})
       reply(200, {})
     } catch { reply(409, {}) }

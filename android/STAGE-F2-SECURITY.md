@@ -1,6 +1,6 @@
 # Stage F2 security review
 
-F2 trusts the laptop OS user who controls the pairing authority, the phone OS and Android Keystore, and the laptop administrator who compares the two devices' fingerprints and enters the Android comparison code. A hostile peer on the same subnet is outside that trust boundary. The reviewed source implements separate browser, enrollment, and mTLS request paths. This review covers implementation and recorded tests. It has no independent third-party review or production certification.
+F2 trusts the laptop OS user who controls the pairing authority, the phone OS and Android Keystore, and the laptop administrator who compares the two devices' fingerprints and enters the Android comparison code. A hostile peer on the same subnet is outside that trust boundary. The reviewed source implements separate browser, enrollment, and mTLS request paths. This review covers implementation and recorded tests. The subsequent code audit records findings, fixes and remaining verification limits. [Local security audit](STAGE-F2-SECURITY-AUDIT.md).
 
 | Risk | Control and evidence |
 | --- | --- |

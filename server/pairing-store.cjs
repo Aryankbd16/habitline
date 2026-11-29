@@ -1,4 +1,5 @@
-const { randomUUID } = require('node:crypto')
+const { createPublicKey, randomUUID } = require('node:crypto')
+const { canonicalDeviceKey, decode } = require('./pairing-certificates.cjs')
 
 function pairingStore(db) {
   db.transaction(() => db.exec(
@@ -26,6 +27,8 @@ function pairingStore(db) {
 
   const configuration = db.prepare('SELECT account,adapter AS name,ip,prefix,port FROM pairing_network WHERE singleton=1')
   const activeByIdentity = db.prepare('SELECT id FROM pairing_devices WHERE revoked IS NULL AND (installation=? OR identity=?)')
+  const legacyLiveKeys = db.prepare('SELECT public_key FROM pairing_devices WHERE revoked IS NULL')
+  const cancelUnpaired = db.prepare('UPDATE pairing_devices SET revoked=? WHERE revoked IS NULL AND paired IS NULL')
   const recordDevice = db.prepare('INSERT INTO pairing_devices VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)')
   const recordCert = db.prepare("INSERT INTO pairing_certificates VALUES (?,?,?,?, 'pending')")
   const peer = db.prepare("SELECT d.*,c.fingerprint,c.expires,c.state FROM pairing_certificates c JOIN pairing_devices d ON d.id=c.device WHERE c.fingerprint=?")
@@ -52,9 +55,15 @@ function pairingStore(db) {
       return true
     }).immediate,
     list(account, now) { expireIncomplete.run(now, now); return list.all(account) },
+    cancelUnpaired(now) { cancelUnpaired.run(now) },
     reserve: db.transaction((offer, certificate, now) => {
       expireIncomplete.run(now, now)
       if (activeByIdentity.get(offer.installation, offer.identity)) return null
+      // Preserve earlier registrations that saved a noncanonical key encoding.
+      for (const saved of legacyLiveKeys.iterate()) {
+        const key = createPublicKey({ key: decode(saved.public_key, 160), type: 'spki', format: 'der' })
+        if (canonicalDeviceKey(key).identity === offer.identity) return null
+      }
       const id = randomUUID()
       recordDevice.run(id, offer.account, offer.installation, offer.profile, offer.identity, offer.publicDer,
         offer.name, now, offer.expires)

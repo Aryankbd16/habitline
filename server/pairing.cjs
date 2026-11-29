@@ -68,10 +68,10 @@ function limited() {
   }
 }
 
-function pairingService({ db, dataDir, clock = Date.now, adapter = network, devicePort = DEVICE_PORT }) {
+function pairingService({ db, dataDir, clock = Date.now, adapter = network, devicePort = DEVICE_PORT, verifyCsr = readCsr }) {
   const store = pairingStore(db)
   const offers = new Map()
-  const rate = limited()
+  const rates = { enrollment: limited(), device: limited() }
   let config = store.configuration()
   let enabled = null
   let selectedAtRequest = false
@@ -154,7 +154,7 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
   }
 
   function stopNetwork(cancelPending = false) {
-    if (cancelPending) for (const item of offers.values()) retireOffer(item)
+    if (cancelPending) store.cancelUnpaired(clock())
     const previous = enabled
     enabled = null
     closeListener(previous?.device)
@@ -242,10 +242,21 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
     ['habitline-pairing-v1', purpose, current.fingerprint, item.id, nonce, installation, profile, digest,
       ...(purpose === 'collect' ? [item.claim] : [])]
 
+  function assertNetwork(current, req) {
+    if (closed || enabled !== current || !adapter.present(current.selected) ||
+        !adapter.permits(current.selected, req.socket.remoteAddress)) fail(403, 'interface_lost')
+  }
+
+  async function readLanBody(current, req, keys) {
+    const input = await body(req, keys)
+    assertNetwork(current, req)
+    return input
+  }
+
   async function enroll(current, req) {
     const action = req.url
     if (action === '/v1/pair/challenge') {
-      const input = await body(req, ['offer','secret'])
+      const input = await readLanBody(current, req, ['offer','secret'])
       if (!uuid(input.offer)) fail(400)
       const item = getOffer(input.offer)
       checkSecret(item, input.secret)
@@ -256,26 +267,31 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
       return { nonce: item.challenge }
     }
     if (action === '/v1/pair/claim') {
-      const input = await body(req, ['offer','secret','installation','profile','name','csr','proof'])
+      const input = await readLanBody(current, req, ['offer','secret','installation','profile','name','csr','proof'])
       if (!uuid(input.offer) || !uuid(input.installation) || !uuid(input.profile) || !allowedName(input.name)) fail(400)
       const item = getOffer(input.offer)
       checkSecret(item, input.secret)
       const challenge = item.challenge
       const until = item.challengeUntil
       if (!challenge || until <= clock()) fail(409, 'challenge_expired')
+      const assertOpenChallenge = () => {
+        assertNetwork(current, req)
+        if (getOffer(input.offer) !== item || item.state !== 'open') fail(404, 'offer_unavailable')
+        if (item.challenge !== challenge || until <= clock()) fail(409, 'challenge_expired')
+      }
       let request
-      try { request = await readCsr(input.csr) } catch {
+      try { request = await verifyCsr(input.csr) } catch {
+        assertOpenChallenge()
         item.attempts++
         if (item.attempts >= 5) retireOffer(item)
         fail(400, 'csr_rejected')
       }
+      assertOpenChallenge()
       if (!proofValid(input.proof, request.publicKey, fields('claim', current, item, challenge, input.installation, input.profile, request.digest))) {
         item.attempts++
         if (item.attempts >= 5) retireOffer(item)
         fail(403, 'proof_rejected')
       }
-      if (enabled !== current || getOffer(input.offer) !== item || item.challenge !== challenge || until <= clock()) fail(409, 'challenge_expired')
-      checkSecret(item, input.secret)
       Object.assign(item, {
         state: 'awaiting', secretHash: null, challenge: null,
         claim: randomUUID(), comparison: String(randomInt(1_000_000)).padStart(6, '0'),
@@ -286,7 +302,7 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
       return { claim: item.claim, code: item.comparison, identity: item.identity }
     }
     if (action === '/v1/pair/collection') {
-      const input = await body(req, ['claim'])
+      const input = await readLanBody(current, req, ['claim'])
       const item = getClaim(input.claim)
       if (item.state === 'awaiting') return { state: 'awaiting' }
       if (!item.collection || item.collectionUntil <= clock()) {
@@ -296,7 +312,7 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
       return { state: 'approved', nonce: item.collection }
     }
     if (action === '/v1/pair/certificate') {
-      const input = await body(req, ['claim','proof'])
+      const input = await readLanBody(current, req, ['claim','proof'])
       const item = getClaim(input.claim)
       const nonce = item.collection
       if (item.state !== 'approved' || !nonce || item.collectionUntil <= clock() || item.issuing) fail(409, 'collection_unavailable')
@@ -312,7 +328,8 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
         if (item.device && !certificate) fail(409, 'collection_unavailable')
         if (!certificate) {
           certificate = await clientCertificate(current.authority.client, item.publicKey, clock())
-          if (enabled !== current || getClaim(input.claim) !== item || item.state !== 'approved') fail(409, 'collection_unavailable')
+          assertNetwork(current, req)
+          if (getClaim(input.claim) !== item || item.state !== 'approved') fail(409, 'collection_unavailable')
           item.device = store.reserve(item, certificate, clock())
           if (!item.device) fail(409, 'already_registered', 'This installation or device key already has a live registration.')
         }
@@ -322,9 +339,14 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
     fail(404)
   }
 
+  function assertPeerValidity(peer, now) {
+    if (!(now >= Date.parse(peer.validFrom) && now < Date.parse(peer.validTo))) fail(403, 'expired')
+  }
+
   async function authenticated(current, req) {
-    const peer = req.socket.getPeerCertificate()
+    const peer = req.socket.getPeerX509Certificate()
     if (!req.socket.authorized || !peer?.raw) fail(403, 'unregistered')
+    assertPeerValidity(peer, clock())
     const identity = fingerprint(peer.raw)
     if (req.url === '/v1/device/status' && req.method === 'GET' &&
         !req.headers['content-length'] && !req.headers['transfer-encoding']) {
@@ -336,8 +358,9 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
       return result.device
     }
     if (req.url === '/v1/device/renew' && req.method === 'POST') {
-      await body(req, [])
+      await readLanBody(current, req, [])
       const now = clock()
+      assertPeerValidity(peer, now)
       const currentDevice = store.forRenewal(identity, now)
       if (!currentDevice) fail(403, 'credential_unavailable')
       if (currentDevice.expires - now > RENEW_WINDOW) fail(409, 'renewal_not_due')
@@ -346,8 +369,10 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
         const key = createPublicKey({ key: decode(currentDevice.public_key, 160), type: 'spki', format: 'der' })
         certificate = await clientCertificate(current.authority.client, key, now)
       }
-      if (enabled !== current) fail(409, 'interface_lost')
-      const issued = store.renew(identity, certificate, clock(), RENEW_WINDOW)
+      assertNetwork(current, req)
+      const authorizedAt = clock()
+      assertPeerValidity(peer, authorizedAt)
+      const issued = store.renew(identity, certificate, authorizedAt, RENEW_WINDOW)
       if (!issued) fail(403, 'credential_unavailable')
       return { id: currentDevice.id, certificate: issued.certificate, issuer: current.authority.client.cert.raw.toString('base64url') }
     }
@@ -355,13 +380,13 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
   }
 
   async function handle(current, role, req) {
-    if (closed || enabled !== current || !adapter.present(current.selected) ||
-        !adapter.permits(current.selected, req.socket.remoteAddress)) fail(403, 'interface_lost')
+    assertNetwork(current, req)
     const localPort = role === 'device' ? current.device.port : current.enrollment?.port
     if (req.headers.host !== current.selected.ip + ':' + localPort ||
         req.headers.origin || req.headers.cookie || req.headers.authorization ||
         req.headers.forwarded || Object.keys(req.headers).some(name => name.startsWith('x-forwarded-'))) fail(403)
     const now = clock()
+    const rate = rates[role]
     if (!rate('', now) || !rate(req.socket.remoteAddress, now)) fail(429, 'rate_limited')
     if (role === 'enrollment' && req.method === 'POST') return enroll(current, req)
     if (role === 'device') return authenticated(current, req)
@@ -408,8 +433,7 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
     disable(account) {
       return locked(async () => {
         if (config && config.account !== account) fail(403, 'configuration_owned')
-        for (const item of offers.values()) retireOffer(item)
-        stopNetwork()
+        stopNetwork(true)
         if (!store.setConfiguration(account, null)) fail(403, 'configuration_owned')
         config = null
       })

@@ -42,6 +42,7 @@ for ((attempt=0; attempt<90; attempt++)); do
 done
 [[ "$(adb get-state)" == device ]]
 timeout 240 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+[[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$api" ]]
 adb shell wm dismiss-keyguard
 adb shell wm size 1080x1920
 adb shell wm density 360
@@ -109,6 +110,7 @@ if [[ "$api" == 26 ]]; then
   start_pairing_fixture
   android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest "${pairing_args[@]}" \
     -Pandroid.testInstrumentationRunnerArguments.class=com.habitline.data.NativeCapabilitiesTest,com.habitline.backup.BackupRoomTest,com.habitline.pairing.PairingTransportTest
+  python3 android/ci/verify-instrumentation.py "$api" android/app/build/outputs/androidTest-results/connected/debug
   exit 0
 fi
 adb install "$BASELINE_APK"
@@ -175,4 +177,5 @@ adb shell pm grant com.habitline android.permission.POST_NOTIFICATIONS
 unset ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME
 start_pairing_fixture
 android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest "${pairing_args[@]}" || status=1
+python3 android/ci/verify-instrumentation.py "$api" android/app/build/outputs/androidTest-results/connected/debug || status=1
 exit "$status"

@@ -17,6 +17,7 @@ import java.security.KeyStore
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.TrustManagerFactory
 
 @RunWith(AndroidJUnit4::class)
@@ -84,6 +85,11 @@ class PairingTransportTest {
         assertEquals("revoked", revoked.code)
         val wrongPin = offer.copy(fingerprint = "0".repeat(64))
         assertThrows(IllegalArgumentException::class.java) { transport.enrollment(wrongPin, "challenge", access) }
+        // The fixture keeps the same trust anchor but presents a leaf for a different IP.
+        control("wrong-san", emptyMap())
+        assertThrows(SSLHandshakeException::class.java) {
+            transport.status(next.copy(port = port), reopenedKey)
+        }
     }
 
     private fun controlTransport(port: Int, anchor: String, fingerprint: String): (String, Map<String, String>?) -> JsonObject {

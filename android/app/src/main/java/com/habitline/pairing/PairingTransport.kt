@@ -12,11 +12,13 @@ import java.net.URL
 import java.security.KeyStore
 import java.security.Principal
 import java.security.PrivateKey
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509ExtendedKeyManager
+import javax.net.ssl.X509TrustManager
 
 internal class PairFailure(val code: String) : Exception(code)
 
@@ -34,6 +36,31 @@ private class PairKeyManager(private val key: DeviceKey, private val chain: Arra
     override fun getPrivateKey(alias: String?): PrivateKey? = key.privateKey.takeIf { alias == "habitline" }
     override fun getServerAliases(type: String?, issuers: Array<out Principal>?) = null
     override fun chooseServerAlias(type: String?, issuers: Array<out Principal>?, socket: java.net.Socket?) = null
+}
+
+internal fun pinnedServerTrust(ca: String, fingerprint: String, ip: String): X509TrustManager {
+    val anchor = serverAnchor(ca, fingerprint)
+    val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+        load(null)
+        setCertificateEntry("laptop", anchor)
+    }
+    val platform = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+        init(store)
+    }.trustManagers.filterIsInstance<X509TrustManager>().single()
+    return object : X509TrustManager {
+        override fun getAcceptedIssuers(): Array<X509Certificate> = platform.acceptedIssuers
+        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
+            platform.checkClientTrusted(chain, authType)
+
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+            platform.checkServerTrusted(chain, authType)
+            // Verify the numeric endpoint while the handshake validates the server.
+            // The platform HTTPS hostname verifier remains active as well.
+            if (chain.firstOrNull()?.subjectAlternativeNames?.any { entry ->
+                    entry.getOrNull(0) == 7 && entry.getOrNull(1) == ip
+                } != true) throw CertificateException("The laptop certificate has no matching IP SAN")
+        }
+    }
 }
 
 internal class PairingTransport(private val connect: (URL) -> HttpsURLConnection) {
@@ -54,14 +81,9 @@ internal class PairingTransport(private val connect: (URL) -> HttpsURLConnection
         ip: String, port: Int, path: String, ca: String, fingerprint: String, body: Map<String, Any>?,
         keyManager: PairKeyManager?
     ): JsonObject {
-        val anchor = serverAnchor(ca, fingerprint)
-        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            load(null)
-            setCertificateEntry("laptop", anchor)
-        }
-        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }
+        val trust = pinnedServerTrust(ca, fingerprint, ip)
         val tls = SSLContext.getInstance("TLSv1.2").apply {
-            init(keyManager?.let { arrayOf(it) }, trust.trustManagers, null)
+            init(keyManager?.let { arrayOf(it) }, arrayOf(trust), null)
         }
         val connection = connect(URL("https", ip, port, path))
         try {

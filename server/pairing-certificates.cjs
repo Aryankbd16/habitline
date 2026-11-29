@@ -47,15 +47,23 @@ function proofValid(proof, publicKey, fields) {
   } catch { return false }
 }
 
+function canonicalDeviceKey(publicKey) {
+  if (publicKey.asymmetricKeyType !== 'ec' || publicKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('Unsupported device key')
+  }
+  const key = createPublicKey({ key: publicKey.export({ format: 'jwk' }), format: 'jwk' })
+  const der = key.export({ format: 'der', type: 'spki' })
+  return { publicKey: key, identity: fingerprint(der) }
+}
+
 async function readCsr(encoded) {
   const bytes = decode(encoded, 2048)
   const csr = new Pkcs10CertificateRequest(bytes)
   if (csr.signatureAlgorithm.name !== 'ECDSA' || csr.signatureAlgorithm.hash?.name !== 'SHA-256' ||
       csr.extensions.length !== 0 || csr.attributes.length !== 0) throw new Error('Unsupported request')
-  const publicKey = createPublicKey({ key: Buffer.from(csr.publicKey.rawData), type: 'spki', format: 'der' })
-  if (publicKey.asymmetricKeyType !== 'ec' || publicKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1' ||
-      !await csr.verify(webcrypto)) throw new Error('Invalid certificate request')
-  return { publicKey, digest: fingerprint(bytes), identity: fingerprint(Buffer.from(csr.publicKey.rawData)) }
+  const key = canonicalDeviceKey(createPublicKey({ key: Buffer.from(csr.publicKey.rawData), type: 'spki', format: 'der' }))
+  if (!await csr.verify(webcrypto)) throw new Error('Invalid certificate request')
+  return { ...key, digest: fingerprint(bytes) }
 }
 
 async function createAuthority(name, now) {
@@ -101,8 +109,9 @@ async function clientCertificate(authority, publicKey, now) {
       new KeyUsagesExtension(KeyUsageFlags.digitalSignature, true),
       new ExtendedKeyUsageExtension([ExtendedKeyUsage.clientAuth], true)],
   }, webcrypto)
-  return { certificate: Buffer.from(certificate.rawData).toString('base64url'),
-    fingerprint: fingerprint(Buffer.from(certificate.rawData)), expires: now + CLIENT_LIFETIME }
+  const raw = Buffer.from(certificate.rawData)
+  return { certificate: raw.toString('base64url'), fingerprint: fingerprint(raw),
+    expires: Date.parse(new X509Certificate(raw).validTo) }
 }
 
 // The dedicated directory inherits no access rules from the laptop data folder.
@@ -173,6 +182,6 @@ async function loadAuthorities(directory, now = Date.now()) {
 }
 
 module.exports = {
-  CLIENT_LIFETIME, JWS_HEADER, fingerprint, token, decode, matchesSecret, proofValid, readCsr,
+  CLIENT_LIFETIME, JWS_HEADER, fingerprint, token, decode, matchesSecret, proofValid, readCsr, canonicalDeviceKey,
   loadAuthorities, serverCertificate, clientCertificate,
 }
