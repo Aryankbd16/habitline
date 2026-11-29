@@ -32,6 +32,13 @@ android {
         jvmTarget = "1.8"
     }
 
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            pickFirsts += "META-INF/LICENSE.md"
+        }
+    }
+
     buildFeatures {
         viewBinding = true
     }
