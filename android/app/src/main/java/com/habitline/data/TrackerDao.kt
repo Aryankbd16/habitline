@@ -48,8 +48,8 @@ interface TrackerDao {
     @Query("SELECT * FROM completions WHERE habitId = :id AND day = :day")
     fun completion(id: String, day: String): HabitCompletion?
 
-    @Query("SELECT * FROM completions WHERE habitId = :id")
-    fun habitCompletions(id: String): List<HabitCompletion>
+    @Query("SELECT * FROM completions WHERE habitId = :id ORDER BY day LIMIT :limit")
+    fun habitCompletionsPage(id: String, limit: Int): List<HabitCompletion>
 
     @Query("SELECT * FROM habit_relationships ORDER BY id")
     fun links(): List<HabitLink>

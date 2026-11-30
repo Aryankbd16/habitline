@@ -8,8 +8,22 @@ import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.room.Room
+import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.habitline.backup.BackupStore
+import com.habitline.data.HabitInput
+import com.habitline.data.HabitRepository
+import com.habitline.data.LocalHabit
+import com.habitline.data.LocalProfile
+import com.habitline.data.ScheduleRevision
+import com.habitline.data.StorageMigration
+import com.habitline.data.TrackerDatabase
+import com.habitline.sync.ReplicaController
+import com.habitline.sync.SyncCapture
+import com.habitline.sync.SyncScope
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +38,7 @@ import java.security.Principal
 import java.security.Signature
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
+import java.time.LocalDate
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -142,6 +157,9 @@ class PairingTransportTest {
         assertEquals(link.id, reopened.link()?.id)
         assertEquals(link.id, transport.status(link, reopenedKey).text("id"))
 
+        verifyReplicaSync(context, link.copy(confirmed = true), reopenedKey, transport, control)
+        verifyReplicaMemory(context,link.copy(confirmed = true),reopenedKey,control)
+
         control("advance", emptyMap())
         val renewed = transport.renew(link, reopenedKey)
         assertEquals(link.id, renewed.text("id"))
@@ -182,6 +200,169 @@ class PairingTransportTest {
         assertThrows(SSLHandshakeException::class.java) {
             transport.status(next.copy(port = port), reopenedKey)
         }
+    }
+
+    private fun verifyReplicaMemory(context: Context, link: PairLink, key: DeviceKey,
+        control: (String, Map<String, String>?) -> JsonObject) = runBlocking {
+        val transport = PairingTransport { url -> url.openConnection(Proxy.NO_PROXY) as HttpsURLConnection }
+        val date = "2026-01-01"
+        val stamp = "2026-01-01T00:00:00Z"
+        for (size in listOf(100,1000,10000)) {
+            control("scale-start",mapOf("size" to size.toString()))
+            val profile = link.profile
+            val file = "f3-scale-${UUID.randomUUID()}.db"
+            val db = Room.databaseBuilder(context,TrackerDatabase::class.java,file).build()
+            try {
+                db.withTransaction {
+                    val tracker = db.tracker()
+                    tracker.insert(LocalProfile(profile,"Scale fixture",stamp))
+                    tracker.insert(StorageMigration("shared-prefs-v1",profile,stamp,null))
+                    repeat(size / 2) { i ->
+                        val id = "phone-$size-$i"
+                        tracker.insert(LocalHabit(id,profile,"Phone $i","⭐",stamp,stamp))
+                        tracker.insert(ScheduleRevision("schedule-$id",id,date,date,127,1.0))
+                    }
+                }
+                val backup = BackupStore(db,context.noBackupFilesDir)
+                val controller = ReplicaController(db,backup,transport)
+                suspend fun transfer(scope: SyncScope) {
+                    repeat(256) { if (controller.synchronize(scope,link,key).complete) return }
+                    error("Replica transfer did not converge")
+                }
+                val probe = ReplicaMemoryProbe(size)
+                val review = probe.measure("preview") { controller.preview(link,key,false) }
+                assertEquals(size.toLong() / 2,review.upload)
+                assertEquals(size.toLong() / 2,review.download)
+                val scope = probe.measure("initial-approval") { controller.confirm(link,key,review) }
+                probe.measure("upload-download-ack") { transfer(scope) }
+                assertEquals(size,control("scale-count",emptyMap()).get("count").asInt)
+                assertEquals(size.toLong(),db.withTransaction {
+                    db.openHelper.writableDatabase.query("SELECT count(*) FROM habits").use { check(it.moveToFirst()); it.getLong(0) }
+                })
+
+                val disputed = "laptop-$size-0"
+                probe.measure("conflict") {
+                    HabitRepository(context,db).updateHabit(disputed,HabitInput("Phone conflict",LocalDate.parse(date),points = 1.0))
+                    control("scale-conflict",emptyMap())
+                    transfer(scope)
+                    val conflict = requireNotNull(controller.conflict(link,key,0))
+                    assertEquals("Phone conflict",conflict.candidate.json.getAsJsonObject("record").getAsJsonObject("data").text("name"))
+                    controller.resolve(link,key,conflict)
+                    assertEquals("Laptop conflict",db.withTransaction { db.tracker().habit(disputed)?.name })
+                }
+                probe.measure("broad-capture") {
+                    SyncCapture(db,backup).write {
+                        db.openHelper.writableDatabase.execSQL("""UPDATE habits SET description='Broad capture'
+                            WHERE id IN (SELECT id FROM habits ORDER BY id LIMIT 17)""")
+                    }
+                    assertEquals(17L,controller.pendingCount(scope))
+                }
+                transfer(scope)
+                val received = control("scale-count",emptyMap()).get("receipts").asLong
+                probe.measure("cursor-recovery") {
+                    val recovery = controller.preview(link,key,true)
+                    val next = controller.confirm(link,key,recovery)
+                    assertNotEquals(scope.session,next.session)
+                    assertTrue(runCatching { controller.synchronize(scope,link,key) }.isFailure)
+                    assertTrue(control("scale-count",emptyMap()).get("receipts").asLong >= received)
+                    controller.synchronize(next,link,key)
+                    assertNotNull(controller.checkpoint(next)?.cursor)
+                }
+            } finally {
+                db.close()
+                context.deleteDatabase(file)
+            }
+        }
+    }
+
+    private fun verifyReplicaSync(
+        context: Context, link: PairLink, key: DeviceKey, transport: PairingTransport,
+        control: (String, Map<String, String>?) -> JsonObject
+    ) = runBlocking {
+        val file = "f3-replica-${UUID.randomUUID()}.db"
+        var db = Room.databaseBuilder(context,TrackerDatabase::class.java,file).build()
+        val date = LocalDate.parse("2026-01-01")
+        val stamp = "2026-01-01T00:00:00Z"
+        fun writer() = HabitRepository(context,db)
+        fun controller() = ReplicaController(db,BackupStore(db,context.noBackupFilesDir),transport)
+        fun writeLaptop(id: String, name: String) { control("tracker-write",mapOf("id" to id,"name" to name)) }
+        fun laptopName(id: String) = control("tracker-habit",mapOf("id" to id)).get("name")
+        suspend fun phoneName(id: String) = db.withTransaction { db.tracker().habit(id)?.name }
+        try {
+            db.withTransaction {
+                db.tracker().insert(LocalProfile(link.profile,"Test profile",stamp))
+                db.tracker().insert(StorageMigration("shared-prefs-v1",link.profile,stamp,null))
+            }
+            val laptop = UUID.randomUUID().toString()
+            val phone = UUID.randomUUID().toString()
+            writeLaptop(laptop,"Laptop baseline")
+            writer().addHabit(phone,HabitInput("Phone baseline",date,points = 1.0))
+            val review = controller().preview(link,key,false)
+            assertEquals(1L,review.upload)
+            assertEquals(1L,review.download)
+            assertTrue(laptopName(phone).isJsonNull)
+            assertNull(phoneName(laptop))
+            val scope = controller().confirm(link,key,review)
+            control("fail-next-push",emptyMap())
+            assertEquals("sync_error", runCatching { controller().synchronize(scope,link,key) }
+                .exceptionOrNull().let { (it as PairFailure).code })
+            assertEquals("Phone baseline",laptopName(phone).asString)
+            db.close()
+            db = Room.databaseBuilder(context,TrackerDatabase::class.java,file).build()
+            assertTrue(controller().synchronize(scope,link,key).complete)
+            assertEquals("Laptop baseline",phoneName(laptop))
+            assertEquals("Phone baseline",laptopName(phone).asString)
+            assertEquals(2,control("tracker-habit",mapOf("id" to phone)).get("count").asInt)
+
+            writer().updateHabit(phone,HabitInput("Phone edit",date,points = 1.0))
+            writeLaptop(laptop,"Laptop edit")
+            control("fail-next-pull",emptyMap())
+            assertTrue(runCatching { controller().synchronize(scope,link,key) }.isFailure)
+            assertEquals("Phone edit",laptopName(phone).asString)
+            assertEquals("Laptop baseline",phoneName(laptop))
+            assertTrue(controller().synchronize(scope,link,key).complete)
+            assertEquals("Laptop edit",phoneName(laptop))
+
+            writer().updateHabit(laptop,HabitInput("Concurrent phone edit",date,points = 1.0))
+            writeLaptop(laptop,"Concurrent laptop edit")
+            assertEquals(1L,controller().synchronize(scope,link,key).conflicts)
+            assertEquals("Concurrent phone edit",phoneName(laptop))
+            val conflict = assertNotNullValue(controller().conflict(link,key,0))
+            controller().resolve(link,key,conflict)
+            assertNull(controller().conflict(link,key,0))
+            assertEquals("Concurrent laptop edit",phoneName(laptop))
+
+            val today = LocalDate.now()
+            writer().setCompleted(laptop,today,true)
+            assertTrue(controller().synchronize(scope,link,key).complete)
+            val marked = control("tracker-habit",mapOf("id" to laptop))
+            assertEquals(1,marked.get("completions").asInt)
+            assertEquals(10,marked.get("xp").asInt)
+            control("tracker-write",mapOf("id" to laptop,"remove" to "true"))
+            assertTrue(controller().synchronize(scope,link,key).complete)
+            assertNull(phoneName(laptop))
+            val deleted = control("tracker-habit",mapOf("id" to laptop))
+            assertTrue(deleted.get("name").isJsonNull)
+            assertEquals(0,deleted.get("completions").asInt)
+            assertEquals(0,deleted.get("xp").asInt)
+            db.withTransaction {
+                assertTrue(db.tracker().habitCompletionsPage(laptop,1).isEmpty())
+                assertEquals(0,db.progress().events(link.profile).filter { it.habitId == laptop }.sumOf { it.amount })
+                db.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
+            }
+            writer().deleteHabit(phone)
+            assertTrue(controller().synchronize(scope,link,key).complete)
+            assertTrue(laptopName(phone).isJsonNull)
+            assertEquals(0,control("tracker-habit",mapOf("id" to phone)).get("count").asInt)
+        } finally {
+            db.close()
+            context.deleteDatabase(file)
+        }
+    }
+
+    private fun <T : Any> assertNotNullValue(value: T?): T {
+        assertNotNull(value)
+        return requireNotNull(value)
     }
 
     private fun offer(payload: JsonObject, trusted: String): PairOffer {

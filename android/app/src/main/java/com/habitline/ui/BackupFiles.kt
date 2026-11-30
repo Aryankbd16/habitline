@@ -86,7 +86,7 @@ internal class BackupFiles(private val activity: MainActivity) {
             preview.counts.values.zip(labels).forEach { (count, label) ->
                 appendLine(activity.getString(R.string.backup_count, activity.getString(label), count))
             }
-            appendLine(activity.getString(R.string.backup_summary, preview.additions, preview.matches, preview.conflicts.size, preview.removals))
+            appendLine(activity.getString(R.string.backup_summary, preview.additions, preview.matches, preview.conflictCount, preview.removals))
             appendLine(activity.getString(R.string.backup_exclusions))
             if (preview.protectedRemovals > 0) appendLine(activity.getString(R.string.backup_protected))
             if (preview.conflicts.isNotEmpty()) appendLine(preview.conflicts.take(8).joinToString(", "))

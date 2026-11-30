@@ -73,3 +73,53 @@ test('Stage E Room v1 accepts owned backup provenance without a schema change', 
     assert.deepEqual(db.pragma('foreign_key_check'), [])
   } finally { db.close() }
 })
+
+test('Room v2 through v4 migrations preserve tracker and replica rows', () => {
+  const directory = join(__dirname, '../android/app/schemas/com.habitline.data.TrackerDatabase')
+  const schema = version => JSON.parse(readFileSync(join(directory, version + '.json'), 'utf8')).database.entities
+  const prior = schema(1)
+  const next = schema(2)
+  const bounded = schema(3)
+  const archive = schema(4)
+  const existing = new Set(prior.map(entity => entity.tableName))
+  assert.deepEqual(next.filter(entity => existing.has(entity.tableName)), prior)
+  const added = next.filter(entity => !existing.has(entity.tableName))
+  assert.deepEqual(added.map(entity => entity.tableName).sort(),
+    ['sync_replica', 'sync_replica_heads', 'sync_replica_held', 'sync_replica_outbox'])
+  const v2Tables = new Set(next.map(entity => entity.tableName))
+  assert.deepEqual(bounded.filter(entity => v2Tables.has(entity.tableName)),next)
+  const workspace = bounded.filter(entity => !v2Tables.has(entity.tableName))
+  assert.deepEqual(workspace.map(entity => entity.tableName),['sync_projection_work'])
+  const v3Tables = new Set(bounded.map(entity => entity.tableName))
+  assert.deepEqual(archive.filter(entity => v3Tables.has(entity.tableName)),bounded)
+  const archiveWorkspace = archive.filter(entity => !v3Tables.has(entity.tableName))
+  assert.deepEqual(archiveWorkspace.map(entity => entity.tableName),['portable_work'])
+
+  const db = new Database(':memory:')
+  try {
+    db.pragma('foreign_keys = ON')
+    function create(entities) {
+      for (const entity of entities) {
+        for (const sql of [entity.createSql, ...entity.indices.map(index => index.createSql)]) {
+          db.exec(sql.replaceAll('${TABLE_NAME}', entity.tableName))
+        }
+      }
+    }
+    create(prior)
+    db.exec("INSERT INTO profiles VALUES ('owner','Owner','2026-01-01T00:00:00Z',NULL)")
+    db.exec("INSERT INTO outbox VALUES ('old','owner','habit','old-habit','delete','{}','2026-01-01T00:00:00Z')")
+    const outbox = db.prepare('SELECT * FROM outbox').all()
+    db.transaction(() => create(added))()
+    assert.deepEqual(db.prepare('SELECT * FROM outbox').all(), outbox)
+    db.exec("INSERT INTO sync_replica VALUES ('owner','device','generation','session','0.abc',NULL)")
+    db.exec("INSERT INTO sync_replica_outbox(profile,device,generation,session,entity,entityId,operationId,payload) VALUES ('owner','device','generation','session','habit','id','old-op','{}')")
+    const pending = db.prepare('SELECT * FROM sync_replica_outbox').all()
+    db.transaction(() => create(workspace))()
+    db.transaction(() => create(archiveWorkspace))()
+    assert.deepEqual(db.prepare('SELECT * FROM sync_replica_outbox').all(),pending)
+    assert.throws(() => db.exec("INSERT INTO sync_replica_heads VALUES ('owner','device','generation','foreign-session','habit','id',1,'operation')"),
+      /FOREIGN KEY/)
+    assert.deepEqual(db.pragma('foreign_key_check'), [])
+    assert.equal(db.pragma('quick_check', { simple: true }), 'ok')
+  } finally { db.close() }
+})

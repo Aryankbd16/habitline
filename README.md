@@ -40,7 +40,7 @@ From the repository root, `node --test tests/stage2.test.cjs` runs the API and c
 
 The Android project builds on a GitHub-hosted Linux runner. See the [Android build and widget guide](android/README.md) for artifacts, signing and installation, and the [APK milestone audit](PHASE5-AUDIT.md) for parity and acceptance criteria.
 
-The verified prototype APK uses SharedPreferences. The subsequent storage checkpoint moves the app and widget to Room and preserves the original JSON during migration. See the [build and test record](PHASE5-REPORT.md) for the version each result covers. Pairing and cross-device reconciliation are pending.
+The native app and widget use Room and preserve the prototype's original JSON during migration. Stage F2 pairing is available from laptop **Settings** and Android **Profile**. The F3 review build offers **Sync Now** in laptop **Settings → Synchronization** and Android **Profile → Local Wi-Fi pairing**. Initial sync asks for approval on Android. F3 release verification is pending. The Stage F1 portable backup flow remains available for tracker transfer. [Android guide](android/README.md) · [Stage F2 pairing](android/STAGE-F2-ARCHITECTURE.md) · [Stage F3 review](android/STAGE-F3-REPORT.md)
 
 ## Phase 3 progress intelligence
 

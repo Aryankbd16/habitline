@@ -79,10 +79,11 @@ internal data class BackupRecord(val type: String, val data: JsonObject, val ori
 }
 
 internal data class BackupContents(val manifest: JsonObject, val records: List<BackupRecord>)
+internal data class BackupInput(val manifest: JsonObject, val records: Sequence<BackupRecord>)
 
 internal object BackupArchive {
     private const val MAX_ROWS = 20000
-    private const val MAX_LINE = 65536
+    const val MAX_LINE = 65536
     val types = listOf("habit", "completion", "link", "goal", "challenge", "xp", "milestone", "delete")
     private val names = listOf("manifest.json", "records.ndjson")
     private val identifier = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
@@ -147,17 +148,36 @@ internal object BackupArchive {
 
     fun counts(rows: List<BackupRecord>) = types.associateWith { type -> rows.count { it.type == type } }
 
+    fun readRecord(value: JsonObject): BackupRecord {
+        require(value.keySet() == setOf("type", "data") || value.keySet() == setOf("type", "data", "origin"))
+        require(value.get("type").isJsonPrimitive && value.getAsJsonPrimitive("type").isString)
+        return BackupRecord(value.text("type"), value.getAsJsonObject("data"), value.getAsJsonObject("origin")).also(::validateRecord)
+    }
+
+    private fun validateRecord(row: BackupRecord) {
+        val (type, data, origin) = row
+        require(fields(data, shapes[type] ?: error("Unsupported record type.")) &&
+            (origin == null || fields(origin, mapOf("platform" to choice("android", "laptop"),
+                "installation" to id, "profile" to id)))) { "Invalid backup record fields." }
+    }
+
     fun validate(rows: List<BackupRecord>) {
         require(rows.size <= MAX_ROWS) { "Backup contains too many records." }
         val index = mutableMapOf<String, JsonObject>()
         val logical = mutableSetOf<String>()
         val revisionIds = mutableSetOf<String>()
+        validate(rows.asSequence(), { index.put(it.key,it.data) == null && logical.add(it.occurrence) },
+            revisionIds::add, index::get)
+    }
+
+    fun validate(rows: Sequence<BackupRecord>, unique: (BackupRecord) -> Boolean,
+                 revision: (String) -> Boolean, lookup: (String) -> JsonObject?) {
+        var count = 0
         for (row in rows) {
+            require(++count <= MAX_ROWS) { "Backup contains too many records." }
             val (type, d) = row
-            require(fields(d, shapes[type] ?: error("Unsupported record type.")) &&
-                (row.origin == null || fields(row.origin, mapOf("platform" to choice("android", "laptop"),
-                    "installation" to id, "profile" to id)))) { "Invalid backup record fields." }
-            require(index.put(row.key, d) == null && logical.add(row.occurrence)) { "Duplicate backup record or occurrence." }
+            validateRecord(row)
+            require(unique(row)) { "Duplicate backup record or occurrence." }
             when (type) {
                 "habit" -> {
                     require(d.optional("reminderTime") != null || d.optionalInt("reminderDays") == null) { "Days for a disabled reminder." }
@@ -165,7 +185,7 @@ internal object BackupArchive {
                     for ((i, element) in d.array("revisions").withIndex()) {
                         val item = element.asJsonObject
                         val from = item.optional("from")
-                        require(revisionIds.add(item.text("id")) && (i == 0 || from != null && from > prior)) { "Duplicate or unordered schedule revisions." }
+                        require(revision(item.text("id")) && (i == 0 || from != null && from > prior)) { "Duplicate or unordered schedule revisions." }
                         prior = from.orEmpty()
                     }
                 }
@@ -180,29 +200,29 @@ internal object BackupArchive {
                 }
             }
         }
-        fun hasHabit(id: String) = index.containsKey("habit/$id")
+        fun hasHabit(id: String) = lookup("habit/$id") != null
         for ((type, d) in rows) {
             when (type) {
                 "completion" -> {
                     val mark = d.text("id")
-                    require(hasHabit(d.text("habit")) && d.optionalInt("xp") == index["xp/$mark/award"]?.integer("amount") &&
-                        index["xp/$mark/reverse"] == null) { "Completion has an invalid habit or XP lifecycle." }
+                    require(hasHabit(d.text("habit")) && d.optionalInt("xp") == lookup("xp/$mark/award")?.integer("amount") &&
+                        lookup("xp/$mark/reverse") == null) { "Completion has an invalid habit or XP lifecycle." }
                 }
                 "link" -> require(d.text("first") < d.text("second") && hasHabit(d.text("first")) && hasHabit(d.text("second"))) { "Invalid relationship." }
                 "goal", "challenge" -> require(d.array("habits").all { hasHabit(it.asString) }) { "Target references a missing habit." }
                 "xp" -> {
                     val id = d.text("completion")
-                    val mark = index["completion/$id"]
+                    val mark = lookup("completion/$id")
                     if (d.text("kind") == "award") {
-                        require(d.integer("amount") >= 0 && (mark != null || index["xp/$id/reverse"] != null)) { "XP award has no completion or reversal." }
+                        require(d.integer("amount") >= 0 && (mark != null || lookup("xp/$id/reverse") != null)) { "XP award has no completion or reversal." }
                     } else {
-                        val award = index["xp/$id/award"]
+                        val award = lookup("xp/$id/award")
                         require(award != null && mark == null && award.text("habit") == d.text("habit") &&
                             award.text("day") == d.text("day") && award.integer("amount") == -d.integer("amount")) { "XP reversal does not match its original award." }
                     }
                     if (mark != null) require(mark.text("habit") == d.text("habit") && mark.text("day") == d.text("day")) { "XP award applies to a different occurrence." }
                 }
-                "delete" -> require(index[d.text("entity") + "/" + d.text("id")] == null) { "Backup contains a live and deleted record with the same ID." }
+                "delete" -> require(lookup(d.text("entity") + "/" + d.text("id")) == null) { "Backup contains a live and deleted record with the same ID." }
             }
         }
     }
@@ -224,26 +244,43 @@ internal object BackupArchive {
     }
 
     fun unpack(archive: ByteArray): BackupContents {
+        val input = read(archive)
+        val records = input.records.toList()
+        validate(records)
+        return BackupContents(input.manifest,records)
+    }
+
+    fun read(archive: ByteArray): BackupInput {
         val (head, payload) = unzip(archive)
         require(head.size <= 8192) { "Backup manifest is too large." }
-        val manifest = parse(decode(head)).asJsonObject
+        val manifest = parse(decode(archive,head)).asJsonObject
         validateManifest(manifest)
-        require(manifest.integer("bytes") == payload.size && manifest.text("sha256") == digest(payload)) { "Backup data SHA-256 differs." }
-        val raw = decode(payload)
-        require(raw.isEmpty() || raw.endsWith('\n')) { "Incomplete final backup record." }
-        val lines = if (raw.isEmpty()) emptySequence() else raw.dropLast(1).splitToSequence('\n')
-        val rows = mutableListOf<BackupRecord>()
-        for (line in lines) {
-            require(rows.size < MAX_ROWS && line.toByteArray().size <= MAX_LINE) { "Backup contains oversized records." }
-            val obj = parse(line).asJsonObject
-            val expected = if (obj.has("origin")) setOf("type", "data", "origin") else setOf("type", "data")
-            require(obj.keySet() == expected && obj.get("type").isJsonPrimitive &&
-                obj.get("type").asJsonPrimitive.isString) { "Invalid backup record." }
-            rows += BackupRecord(obj.text("type"), obj.getAsJsonObject("data"), obj.getAsJsonObject("origin"))
-        }
-        validate(rows)
-        require(counts(rows).all { (type, count) -> manifest.getAsJsonObject("records").integer(type) == count }) { "Backup record counts differ." }
-        return BackupContents(manifest, rows)
+        val payloadDigest = MessageDigest.getInstance("SHA-256").apply { update(archive,payload.start,payload.size) }
+            .digest().joinToString("") { "%02x".format(it) }
+        require(manifest.integer("bytes") == payload.size && manifest.text("sha256") == payloadDigest) { "Backup data SHA-256 differs." }
+        require(payload.size == 0 || archive[payload.start + payload.size - 1] == 10.toByte()) { "Incomplete final backup record." }
+        return BackupInput(manifest,sequence {
+            val counts = types.associateWith { 0 }.toMutableMap()
+            var count = 0
+            var start = payload.start
+            for (end in payload.start until payload.start + payload.size) if (archive[end] == 10.toByte()) {
+                require(++count <= MAX_ROWS && end - start <= MAX_LINE) { "Backup contains oversized records." }
+                val row = readRecord(parse(decode(archive,Entry(start,end-start))).asJsonObject)
+                counts[row.type] = counts.getValue(row.type) + 1
+                yield(row)
+                start = end + 1
+            }
+            require(counts.all { (type,count) -> manifest.getAsJsonObject("records").integer(type) == count }) { "Backup record counts differ." }
+        })
+    }
+
+    fun checkSize(source: JsonObject, counts: Map<String,Int>, bytes: Int) {
+        val manifest = jsonObject("format" to "habitline-backup", "version" to 1, "source" to source,
+            "exportedAt" to Instant.now().toString(),"records" to jsonObject(*counts.map { it.key to it.value }.toTypedArray()),
+            "bytes" to bytes,"sha256" to "0".repeat(64))
+        validateManifest(manifest)
+        val overhead = 22 + names.sumOf { 76 + 2 * it.toByteArray().size }
+        require(bytes + manifest.toString().toByteArray().size + overhead <= BACKUP_LIMIT) { "Backup exceeds the 8 MiB limit." }
     }
 
     private fun validateManifest(m: JsonObject) {
@@ -287,9 +324,11 @@ internal object BackupArchive {
         }
     }
 
-    private fun decode(bytes: ByteArray): String = Charsets.UTF_8.newDecoder()
+    private data class Entry(val start: Int, val size: Int)
+
+    private fun decode(bytes: ByteArray, entry: Entry): String = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-        .decode(ByteBuffer.wrap(bytes)).toString()
+        .decode(ByteBuffer.wrap(bytes,entry.start,entry.size)).toString()
 
     private fun header(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
     private fun crc(bytes: ByteArray) = CRC32().apply { update(bytes) }.value.toInt()
@@ -316,7 +355,7 @@ internal object BackupArchive {
         return local.toByteArray()
     }
 
-    private fun unzip(archive: ByteArray): List<ByteArray> {
+    private fun unzip(archive: ByteArray): List<Entry> {
         require(archive.size in 22..BACKUP_LIMIT) { "Invalid or oversized Habitline archive." }
         val data = ByteBuffer.wrap(archive).order(ByteOrder.LITTLE_ENDIAN)
         fun u16(at: Int) = data.getShort(at).toInt() and 0xffff
@@ -339,11 +378,11 @@ internal object BackupArchive {
             val start = local + 30 + name.size
             val size = data.getInt(central+24)
             require(size in 0..(origin-start) && size == data.getInt(central+20) && size == data.getInt(local+18) && size == data.getInt(local+22)) { "Invalid backup entry length." }
-            val bytes = archive.copyOfRange(start, start+size)
-            require(data.getInt(central+16) == data.getInt(local+14) && crc(bytes) == data.getInt(local+14)) { "Backup entry checksum differs." }
+            val checksum = CRC32().apply { update(archive,start,size) }.value.toInt()
+            require(data.getInt(central+16) == data.getInt(local+14) && checksum == data.getInt(local+14)) { "Backup entry checksum differs." }
             local = start + size
             central += 46 + name.size
-            bytes
+            Entry(start,size)
         }
         require(local == origin && central == end) { "Unexpected backup ZIP data." }
         return parts

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import LocalPairing from '../components/LocalPairing'
+import LocalSync from '../components/LocalSync'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useTheme, ACCENT_OPTIONS } from '../context/ThemeContext'
@@ -180,6 +181,10 @@ export default function Settings() {
             </div>
           )}
         </SettingsRow>
+      </Section>
+
+      <Section title="Synchronization">
+        <LocalSync />
       </Section>
 
       <Section title="Local Wi-Fi pairing">

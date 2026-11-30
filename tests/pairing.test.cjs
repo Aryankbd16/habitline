@@ -13,6 +13,7 @@ const { pairingService } = require('../server/pairing.cjs')
 const { browserBoundary, privateIp, sameSubnet } = require('../server/pairing-network.cjs')
 const { canonicalDeviceKey, fingerprint, token, JWS_HEADER, loadAuthorities, clientCertificate, readCsr } = require('../server/pairing-certificates.cjs')
 const { pairingStore } = require('../server/pairing-store.cjs')
+const { syncStore } = require('../server/sync-store.cjs')
 
 const DAY = 86_400_000
 const profile = crypto.randomUUID()
@@ -44,7 +45,7 @@ async function device() {
   }
 }
 
-async function fixture(verifyCsr) {
+async function fixture(verifyCsr, syncEnabled = false) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'habitline-f2-tls-'))
   const db = new Database(path.join(directory, 'fixture.db'))
   db.pragma('foreign_keys=ON')
@@ -64,7 +65,14 @@ async function fixture(verifyCsr) {
     },
     permits: (_, remote) => remote === '127.0.0.1',
   }
-  const init = () => pairingService({ db, dataDir: directory, adapter, devicePort: 0, clock: () => now, verifyCsr })
+  const init = () => {
+    let sync
+    if (syncEnabled) {
+      pairingStore(db)
+      sync = syncStore(db, { apply: () => null, clock: () => now })
+    }
+    return pairingService({ db, dataDir: directory, adapter, devicePort: 0, clock: () => now, verifyCsr, sync })
+  }
   let service = init()
   await service.enable(owner, { name: selected.name, ip: selected.ip })
   return {
@@ -88,9 +96,9 @@ async function fixture(verifyCsr) {
 }
 
 function send(offer, role, suffix, body, settings = {}) {
-  const { ca, beforeBodyCompletes, ...options } = settings
+  const { ca, beforeBodyCompletes, rawBody, ...options } = settings
   return new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
+    const payload = rawBody ?? (body === undefined ? undefined : Buffer.from(JSON.stringify(body)))
     const request = https.request({
       host: selected.ip, port: offer[role], path: '/v1/' + (role === 'pair' ? 'pair' : 'device') + '/' + suffix,
       ca: ca ?? new crypto.X509Certificate(Buffer.from(offer.ca, 'base64url')).toString(),
@@ -111,6 +119,45 @@ function send(offer, role, suffix, body, settings = {}) {
     } else request.end(payload)
   })
 }
+
+test('sync transport accepts only the current approved certificate and validates bounded request data', { timeout: 30_000 }, async () => {
+  const f = await fixture(undefined, true)
+  const keep = new https.Agent({ keepAlive: true })
+  try {
+    const offer = await start(f.service)
+    const client = await device()
+    const { claim: accepted } = await claim(offer, client)
+    const claimId = accepted.body.claim
+    f.service.approve(owner, offer.offer, { code: accepted.body.code, claim: claimId })
+    const nonce = (await send(offer, 'pair', 'collection', { claim: claimId })).body.nonce
+    const { body: issued } = await send(offer, 'pair', 'certificate', {
+      claim: claimId, proof: client.proof(offerFields(offer, 'collect', nonce, client, claimId)),
+    })
+    const auth = { ...client.credential(issued.certificate, issued.issuer), agent: keep }
+    const path = '/sync/v1/status'
+    await assert.rejects(send(offer, 'device', 'status', { version: 1 }, { path }))
+    assert.equal((await send(offer, 'device', 'status', { version: 1 }, { ...auth, path })).status, 403)
+    assert.equal((await send(offer, 'device', 'status', undefined, auth)).status, 200)
+    const allowed = await send(offer, 'device', 'status', { version: 1 }, { ...auth, path })
+    assert.equal(allowed.status, 200)
+    assert.equal(allowed.body.initialConfirmationRequired, true)
+    assert.equal((await send(offer, 'device', 'status', { version: 2 }, { ...auth, path })).body.code, 'unsupported_sync_version')
+    assert.equal((await send(offer, 'device', 'status', { version: 1, account: other }, { ...auth, path })).status, 400)
+    assert.equal((await send(offer, 'device', 'status', { version: 1, device: crypto.randomUUID() }, { ...auth, path })).status, 400)
+    assert.equal((await send(offer, 'device', 'status', undefined, {
+      ...auth, path, rawBody: Buffer.from('{"version":1,"version":2}'),
+    })).status, 400)
+    assert.equal((await send(offer, 'device', 'status', { version: 1, extra: 'x'.repeat(256 * 1024) }, { ...auth, path })).status, 413)
+    const same = await send(offer, 'device', 'status', { version: 1 }, { ...auth, path })
+    f.db.prepare('UPDATE pairing_devices SET revoked=? WHERE id=?').run(f.now(), issued.id)
+    const refused = await send(offer, 'device', 'status', { version: 1 }, { ...auth, path })
+    assert.equal(refused.socket, same.socket)
+    assert.equal(refused.status, 403)
+  } finally {
+    keep.destroy()
+    await f.close()
+  }
+})
 
 async function start(service, account = owner) {
   const { manual } = await service.start(account)

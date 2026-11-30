@@ -28,4 +28,20 @@
     <string name="pair_laptop_fingerprint">Laptop fingerprint %1$s</string>
     <string name="pair_device_fingerprint">Device fingerprint %1$s</string>
     <string name="pair_comparison">Approval code %1$s</string>
+    <string name="sync_now">Sync Now</string>
+    <string name="sync_review_recovery">Review sync recovery</string>
+    <string name="sync_running">Connecting and checking tracker changes…</string>
+    <string name="sync_failed">Sync stopped (%1$s). Your tracker and pending changes are saved. Tap Sync Now to retry.</string>
+    <string name="sync_complete">Sync finished. %1$d uploaded, %2$d downloaded, %3$d conflicts, %4$d changes held. %5$s</string>
+    <string name="sync_paused">Sync can continue. %1$d uploaded, %2$d downloaded, %3$d conflicts, %4$d changes held. %5$s</string>
+    <string name="sync_pending">Phone changes are still waiting to upload.</string>
+    <string name="sync_waiting">%1$d phone changes and %2$d laptop changes awaiting sync. %3$s</string>
+    <string name="sync_review_title">Review tracker synchronization</string>
+    <string name="sync_review_confirm">Approve and sync</string>
+    <string name="sync_conflicts">Review sync conflicts</string>
+    <string name="sync_no_conflicts">No more conflicts to review.</string>
+    <string name="sync_next_conflict">Next conflict</string>
+    <string name="sync_use_laptop">Use laptop version</string>
+    <string name="sync_conflict_details">Reason: %1$s\n\nPhone version: %2$s\n\nLaptop version: %3$s\n\nBoth versions remain saved in synchronization history.</string>
+    <string name="sync_review_summary">%1$d uploads, %2$d downloads, %3$d additions, %4$d matches, %5$d conflicts, %6$d unsupported, %7$d archived and %8$d deletion records. Conflicting and unsupported versions remain saved. Known deletions apply to their matching tracker record. Review the counts before continuing.</string>
 </resources>

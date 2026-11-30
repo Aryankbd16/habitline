@@ -1,11 +1,17 @@
 const assert = require('node:assert/strict')
-const { readFileSync } = require('node:fs')
+const { readFileSync, mkdtempSync, rmSync } = require('node:fs')
+const { randomUUID } = require('node:crypto')
 const { join } = require('node:path')
+const { tmpdir } = require('node:os')
 const { test } = require('node:test')
 const Database = require('better-sqlite3')
 const { migratePortableBackup } = require('../server/portable-migration.cjs')
 const { portableBackup } = require('../server/portable-backup.cjs')
 const { pack, unpack, zip, hash, validate } = require('../server/portable-archive.cjs')
+const { pairingStore } = require('../server/pairing-store.cjs')
+const { syncStore } = require('../server/sync-store.cjs')
+const { syncDomain } = require('../server/sync-domain.cjs')
+const { captureTrackerWrite } = require('../server/sync-capture.cjs')
 const installProgress = require('../server/progress.cjs')
 const fixture = require('../shared/fixtures/stage-f1-portable-v1.json')
 const divergence = require('../shared/fixtures/stage-f1-goal-archive-review.json')
@@ -15,8 +21,8 @@ const habitId = fixture.records[0].data.id
 const owner = 'owner-example'
 const outsider = 'other-example'
 
-function database() {
-  const db = new Database(':memory:')
+function database(path = ':memory:') {
+  const db = new Database(path)
   db.pragma('foreign_keys=ON')
   db.exec(readFileSync(join(__dirname, 'fixtures/laptop-stage-e.sql'), 'utf8'))
   const user = db.prepare("INSERT INTO users VALUES (?,?,?,'private-password-test',NULL,'{}',?)")
@@ -56,6 +62,96 @@ test('large archives remain exact and reject the record bound', () => {
   assert.equal(rowsOf(bytes(rows)).length, 3500)
   assert.throws(() => bytes(Array(20001).fill(rows[0])), /too many/)
   assert.equal(hash(bytes()), fixture.wireSha256)
+})
+
+function scaleArchive(size, invalid) {
+  const exemplar = fixture.records.find(row => row.type === 'milestone')
+  const lines = [JSON.stringify(fixture.records.find(row => row.type === 'completion'))]
+  for (let i = 0; i < size - fixture.records.length; i++) {
+    lines.push(JSON.stringify({ ...exemplar,data: { ...exemplar.data,subject: 'scale-' + i } }))
+  }
+  const child = fixture.records.find(row => row.type === 'link')
+  const tail = fixture.records.filter(row => row !== child && JSON.stringify(row) !== lines[0])
+  for (const row of tail) lines.push(JSON.stringify(row))
+  lines.push(invalid === 'syntax' ? '{"type":' : JSON.stringify(invalid === 'reference' ?
+    { ...child,data: { ...child.data,second: 'unknown-habit' } } : invalid === 'duplicate' ?
+      { ...exemplar,data: { ...exemplar.data,subject: 'scale-0' } } : child))
+  const content = Buffer.from(lines.join('\n') + '\n')
+  const manifest = { ...unpack(bytes()).manifest,bytes: content.length,sha256: hash(content) }
+  manifest.records.milestone += size - fixture.records.length + Number(invalid === 'duplicate')
+  if (invalid === 'duplicate') manifest.records.link--
+  return zip([Buffer.from(JSON.stringify(manifest)),content])
+}
+
+for (const size of [100,1000,10000,20000]) {
+  test(`bounded F1 merge of ${size} records`, t => {
+    const folder = mkdtempSync(join(tmpdir(),'habitline-f1-scale-'))
+    const db = database(join(folder,'target.db'))
+    try {
+      const archive = scaleArchive(size)
+      const svc = portableBackup(db)
+      db.pragma('journal_mode=WAL')
+      pairingStore(db)
+      const identity = { account: owner,device: randomUUID() }
+      db.prepare('INSERT INTO pairing_devices VALUES (?,?,?,?,?,?,?,1,2,1,NULL,NULL)').run(
+        identity.device,owner,fixture.source.installation,fixture.source.profile,'fixture-identity','fixture-key','phone')
+      const journal = syncStore(db,{ apply: syncDomain(db,svc) })
+      db.transaction(() => journal.openConfirmed(identity))()
+      const journalCount = () => db.prepare('SELECT count(*) AS n FROM sync_stream WHERE account=?').get(owner).n
+      global.gc?.()
+      const before = process.resourceUsage().maxRSS
+      const heapBefore = process.memoryUsage().heapUsed
+      const start = performance.now()
+      const planned = svc.preview(owner,archive)
+      const previewMs = performance.now() - start
+      assert.equal(planned.added,size)
+      const startApply = performance.now()
+      assert.equal(captureTrackerWrite(db,journal,svc,owner,() => svc.apply(owner,archive,planned.token,'merge')).added,size)
+      const applyMs = performance.now() - startApply
+      const emitted = journalCount()
+      assert.ok(emitted >= size - fixture.records.length)
+      const replay = svc.preview(owner,archive)
+      assert.equal(replay.matched,size)
+      assert.equal(replay.added,0)
+      assert.equal(captureTrackerWrite(db,journal,svc,owner,() => svc.apply(owner,archive,replay.token,'merge')).added,0)
+      assert.equal(journalCount(),emitted)
+      assert.equal(db.prepare("SELECT count(*) AS n FROM portable_metadata WHERE type='imported-completion'").get().n,2)
+      assert.equal(db.prepare("SELECT amount FROM xp_events WHERE kind='reverse'").get().amount,
+        fixture.records.find(row => row.type === 'xp' && row.data.kind === 'reverse').data.amount)
+      assert.deepEqual(db.pragma('foreign_key_check'),[])
+      assert.deepEqual(db.pragma('quick_check'),[{ quick_check: 'ok' }])
+      assert.equal(db.prepare('SELECT count(*) AS n FROM temp.portable_work').get().n,0)
+      global.gc?.()
+      const retained = process.memoryUsage().heapUsed
+      if (global.gc) assert.ok(retained - heapBefore < 4 * 1024 * 1024)
+      t.diagnostic(JSON.stringify({ records: size,archiveBytes: archive.length,previewMs: Math.round(previewMs),
+        applyMs: Math.round(applyMs),baselineRssMiB: before / 1024,peakRssMiB: process.resourceUsage().maxRSS / 1024,
+        baselineHeapMiB: heapBefore / 1048576,retainedHeapMiB: retained / 1048576 }))
+    } finally { db.close(); rmSync(folder,{ recursive: true,force: true }) }
+  })
+}
+
+test('distant duplicate, late bad reference, late malformed line, and interrupted pages leave F1 retryable', () => {
+  const db = database()
+  try {
+    let interruption
+    const svc = portableBackup(db,100,phase => { if (phase === interruption) throw new Error('Interrupted ' + phase) })
+    const archive = scaleArchive(1000)
+    for (const [invalid, message] of [['duplicate',/Duplicate/],['reference',/Invalid habit relationship/],['syntax',/Invalid backup JSON/]]) {
+      assert.throws(() => svc.preview(owner,scaleArchive(1000,invalid)),message)
+      assert.deepEqual(rowsOf(svc.export(owner)),[])
+      assert.equal(db.prepare('SELECT count(*) AS n FROM temp.portable_work').get().n,0)
+    }
+    const reviewed = svc.preview(owner,archive)
+    for (interruption of ['stage','apply-page']) {
+      assert.throws(() => svc.apply(owner,archive,reviewed.token,'merge'),/Interrupted/)
+      assert.deepEqual(rowsOf(svc.export(owner)),[])
+      assert.equal(db.prepare('SELECT count(*) AS n FROM portable_metadata').get().n,0)
+    }
+    interruption = null
+    assert.equal(svc.apply(owner,archive,reviewed.token,'merge').added,1000)
+    assert.equal(svc.preview(owner,archive).matched,1000)
+  } finally { db.close() }
 })
 
 test('account-scoped merge is replay-safe and preserves no-XP marks, reversals, ownership and source fields', () => {

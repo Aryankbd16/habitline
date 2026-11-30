@@ -105,6 +105,12 @@ enable_widget_binding() {
   fi
 }
 
+verify_instrumentation() {
+  local memory="android/replica-memory-api$api.log"
+  adb logcat -d -v raw -s 'HabitlinePairingTest:I' '*:S' | sed -n 's/^replica-memory //p' > "$memory"
+  python3 android/ci/verify-instrumentation.py "$api" android/app/build/outputs/androidTest-results/connected/debug "$memory"
+}
+
 if [[ "$api" == 26 ]]; then
   # Android 8.0 restricts radio commands to privileged UIDs on this test image.
   adb root
@@ -120,8 +126,8 @@ if [[ "$api" == 26 ]]; then
   unset ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME
   start_pairing_fixture
   android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest "${pairing_args[@]}" \
-    -Pandroid.testInstrumentationRunnerArguments.class=com.habitline.data.NativeCapabilitiesTest,com.habitline.backup.BackupRoomTest,com.habitline.pairing.PairingTransportTest
-  python3 android/ci/verify-instrumentation.py "$api" android/app/build/outputs/androidTest-results/connected/debug
+    -Pandroid.testInstrumentationRunnerArguments.class=com.habitline.data.NativeCapabilitiesTest,com.habitline.backup.BackupRoomTest,com.habitline.pairing.PairingTransportTest,com.habitline.sync.SyncJournalTest
+  verify_instrumentation
   exit 0
 fi
 require_step() {
@@ -208,7 +214,7 @@ unset ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME
 start_pairing_fixture
 status=0
 android/gradlew -p android --no-daemon --stacktrace :app:connectedDebugAndroidTest "${pairing_args[@]}" || status=$?
-python3 android/ci/verify-instrumentation.py "$api" android/app/build/outputs/androidTest-results/connected/debug || {
+verify_instrumentation || {
   result=$?
   if [[ "$status" == 0 ]]; then status=$result; fi
 }

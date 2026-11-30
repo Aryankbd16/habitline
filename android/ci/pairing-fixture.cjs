@@ -4,6 +4,13 @@ const path = require('node:path')
 const Database = require('better-sqlite3')
 const { pairingService } = require('../../server/pairing.cjs')
 const { loadAuthorities, serverCertificate, fingerprint } = require('../../server/pairing-certificates.cjs')
+const { pairingStore } = require('../../server/pairing-store.cjs')
+const { migratePortableBackup } = require('../../server/portable-migration.cjs')
+const { portableBackup } = require('../../server/portable-backup.cjs')
+const { syncDomain } = require('../../server/sync-domain.cjs')
+const { syncStore } = require('../../server/sync-store.cjs')
+const { syncReconciliation } = require('../../server/sync-reconciliation.cjs')
+const { captureTrackerWrite } = require('../../server/sync-capture.cjs')
 
 const DAY = 86_400_000
 const local = { name: 'Disposable emulator bridge', ip: '127.0.0.1', prefix: 24 }
@@ -24,11 +31,38 @@ function observeDeviceTls(server) {
 async function main(directory) {
   const db = new Database(path.join(directory, 'emulator-pairing.db'))
   db.pragma('foreign_keys=ON')
-  db.exec('CREATE TABLE users(id TEXT PRIMARY KEY)')
-  for (const user of [account, legacyAccount]) db.prepare('INSERT INTO users VALUES (?)').run(user)
+  db.exec(await fs.readFile(path.join(__dirname, '../../tests/fixtures/laptop-stage-e.sql'), 'utf8'))
+  const fixtureTime = '2026-01-01T00:00:00.000Z'
+  for (const user of [account, legacyAccount]) {
+    db.prepare("INSERT INTO users VALUES (?,?,?,'unused',NULL,'{}',?)").run(user,user,user + '@example.invalid',fixtureTime)
+  }
+  migratePortableBackup(db)
+  pairingStore(db)
+  const backup = portableBackup(db)
+  const store = syncStore(db, { apply: syncDomain(db, backup) })
+  const review = syncReconciliation(db, store, backup)
   let now = Date.now() - 6 * DAY
+  let failNextPush = false
+  let failNextPull = false
+  const handlers = { ...store, ...review,
+    push(identity, input) {
+      const result = store.push(identity, input)
+      if (failNextPush) { failNextPush = false; throw new Error('Fixture lost the committed response') }
+      return result
+    },
+    pull(identity, input) {
+      if (failNextPull) { failNextPull = false; throw new Error('Fixture interrupted the download') }
+      return store.pull(identity, input)
+    },
+  }
+  // The Android scale cohorts make hundreds of authenticated requests while the
+  // certificate clock is simulated. Let the real rate limiter roll its window.
+  const sync = Object.fromEntries(Object.entries(handlers).map(([action, handler]) => [action, (...args) => {
+    now += 2000
+    return handler(...args)
+  }]))
   const newService = () => pairingService({
-    db, dataDir: directory, clock: () => now, devicePort: 0, observeDeviceTls,
+    db, dataDir: directory, clock: () => now, devicePort: 0, observeDeviceTls, sync,
     adapter: {
       list: async () => [local], present: () => true,
       permits: (_, remote) => remote === '127.0.0.1',
@@ -37,6 +71,10 @@ async function main(directory) {
   const selection = { name: local.name, ip: local.ip }
   let service = newService()
   await service.enable(account, selection)
+  let scale
+  const createScaleHabit = db.prepare(`INSERT INTO habits (id,user_id,name,description,category,icon,type,frequency,start_date,
+    points,priority,reminder_time,is_archived,created_at,schedule_history,xp_value)
+    VALUES(?,?,?,'','General','⭐','binary','{"type":"daily"}','2026-01-01',1,'medium',NULL,0,?,'[]',10)`)
   const { manual, offer } = await service.start(account)
   const decodeOffer = value => JSON.parse(Buffer.from(value.split(':').at(-1), 'base64url'))
   const payload = decodeOffer(manual)
@@ -67,6 +105,34 @@ async function main(directory) {
       if (req.url === '/approve') service.approve(account, offer.id, body)
       else if (req.url === '/legacy-approve') service.approve(legacyAccount, legacy.offer.id, body)
       else if (req.url === '/legacy-cancel') service.cancel(legacyAccount, legacy.offer.id)
+      else if (req.url === '/scale-start') {
+        const size = Number(body.size)
+        if (![100,1000,10000].includes(size)) return reply(400,{})
+        db.transaction(() => {
+          // Each cohort starts with a fresh tracker and sync relationship in the disposable fixture.
+          // Keep the enrolled identity so the production listener still authenticates the same account.
+          for (const table of ['sync_review','sync_resolutions','sync_conflicts','sync_receipts','sync_heads',
+            'sync_stream','sync_sessions','sync_schedule_ids','sync_requests']) {
+            db.prepare(`DELETE FROM ${table} WHERE account=?`).run(account)
+          }
+          for (const table of ['completions','habit_relationships','goals','xp_events','milestones','portable_metadata','habits']) {
+            db.prepare(`DELETE FROM ${table} WHERE user_id=?`).run(account)
+          }
+          db.prepare('DELETE FROM challenges WHERE owner_id=?').run(account)
+          for (let i = 0; i < size / 2; i++) createScaleHabit.run(`laptop-${size}-${i}`,account,`Laptop ${i}`,fixtureTime)
+        })()
+        scale = size
+      }
+      else if (req.url === '/scale-conflict') {
+        const id = `laptop-${scale}-0`
+        captureTrackerWrite(db,store,backup,account,() =>
+          db.prepare('UPDATE habits SET name=? WHERE user_id=? AND id=?').run('Laptop conflict',account,id),id)
+      }
+      else if (req.url === '/scale-count') {
+        const count = db.prepare('SELECT count(*) AS n FROM habits WHERE user_id=?').get(account).n
+        const receipts = db.prepare('SELECT count(*) AS n FROM sync_receipts WHERE account=?').get(account).n
+        return reply(200,{ count,receipts })
+      }
       else if (req.url === '/foreign-revoke') service.revoke(legacyAccount, body.id)
       else if (req.url === '/revoke') service.revoke(account, body.id)
       else if (req.url === '/restart') {
@@ -82,6 +148,34 @@ async function main(directory) {
         }
       }
       else if (req.url === '/advance') now += 5.5 * DAY
+      else if (req.url === '/fail-next-push') failNextPush = true
+      else if (req.url === '/fail-next-pull') failNextPull = true
+      else if (req.url === '/tracker-habit') {
+        const habit = db.prepare('SELECT name FROM habits WHERE user_id=? AND id=?').get(account,body.id)
+        const completions = db.prepare('SELECT count(*) AS n FROM completions WHERE user_id=? AND habit_id=?').get(account,body.id).n
+        const xp = db.prepare('SELECT COALESCE(sum(amount),0) AS n FROM xp_events WHERE user_id=? AND habit_id=?').get(account,body.id).n
+        return reply(200, { name: habit?.name ?? null, count: db.prepare('SELECT count(*) AS n FROM habits WHERE user_id=?').get(account).n,
+          completions,xp })
+      }
+      else if (req.url === '/tracker-write') {
+        const write = () => {
+          if (body.remove === 'true') {
+            db.prepare(`INSERT INTO xp_events
+              SELECT x.completion_id,'reverse',x.user_id,x.habit_id,x.day,-x.amount,?
+              FROM xp_events x JOIN completions c ON c.id=x.completion_id
+              WHERE x.user_id=? AND x.habit_id=? AND x.kind='award'
+              ON CONFLICT(completion_id,kind) DO NOTHING`).run(new Date().toISOString(),account,body.id)
+            db.prepare('DELETE FROM completions WHERE user_id=? AND habit_id=?').run(account,body.id)
+            return db.prepare('DELETE FROM habits WHERE user_id=? AND id=?').run(account,body.id)
+          }
+          db.prepare(`INSERT INTO habits (id,user_id,name,description,category,icon,type,frequency,start_date,points,priority,
+            reminder_time,is_archived,created_at,schedule_history,xp_value)
+            VALUES(?,?,?,'','General','⭐','binary','{"type":"daily"}','2026-01-01',1,'medium',NULL,0,?,'[]',10)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE habits.user_id=excluded.user_id`).run(body.id,account,body.name,fixtureTime)
+        }
+        if (store.active(account)) captureTrackerWrite(db, store, backup, account, write)
+        else write()
+      }
       else if (req.url === '/wrong-san') control.setSecureContext({ ...wrongSan, minVersion: 'TLSv1.2' })
       else return reply(404, {})
       reply(200, {})

@@ -5,6 +5,9 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { once } = require('node:events')
 const { stripVTControlCharacters } = require('node:util')
+const { randomUUID } = require('node:crypto')
+const Database = require('better-sqlite3')
+const { syncStore } = require('../server/sync-store.cjs')
 
 const work = mkdtempSync(join(tmpdir(), 'habitline-browser-'))
 const children = []
@@ -379,6 +382,31 @@ async function main() {
     await click('Confirm replacement')
     await appear('Tracker replaced.')
     assert.equal(await evaluate("(async () => (await fetch('/api/backup/recovery')).status)()"), 200)
+    await appear('Pair an Android phone to synchronize tracker data.')
+    const account = await evaluate("(async () => (await (await fetch('/api/auth/session')).json()).user.id)()")
+    const device = randomUUID()
+    const db = new Database(join(work,'browser.db'))
+    try {
+      db.pragma('foreign_keys=ON')
+      db.prepare("INSERT INTO pairing_devices VALUES (?,?,?,?,?,?,?,1,2,1,NULL,NULL)")
+        .run(device,account,randomUUID(),randomUUID(),'browser-fixture-key','browser-test','Paired test phone')
+      await click('Refresh sync status')
+      await appear('Paired test phone')
+      await click('Sync Now')
+      await appear('Waiting for Android to connect.')
+      assert.equal(await evaluate("document.body.innerText.includes('Last sync')"),false)
+      await click('Refresh sync status')
+      await appear('Waiting for Android to connect.')
+      const store = syncStore(db,{ apply: () => null })
+      const identity = { account,device }
+      const state = db.transaction(() => store.openConfirmed(identity))()
+      store.ack(identity,{ version: 1,generation: state.generation,session: state.session,cursor: state.cursor,final: true })
+      await click('Refresh sync status')
+      await appear('Last sync')
+      assert.equal(await evaluate("document.body.innerText.includes('Waiting for Android to connect.')"),false)
+    } finally {
+      db.close()
+    }
     assert.deepEqual(exceptions, [])
     console.log('Browser workflows passed')
   } catch (error) {

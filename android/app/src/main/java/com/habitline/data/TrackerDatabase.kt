@@ -1,9 +1,16 @@
 package com.habitline.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.habitline.backup.BackupWorkRow
+import com.habitline.sync.HeldReplicaMutation
+import com.habitline.sync.ReplicaHead
+import com.habitline.sync.ReplicaOutbox
+import com.habitline.sync.ReplicaState
+import com.habitline.sync.ReplicaProjectionRow
 
 @Database(
     entities = [
@@ -24,9 +31,16 @@ import androidx.room.RoomDatabase
         SocialCacheEntry::class,
         PendingMutation::class,
         Deletion::class,
-        SyncCursor::class
+        SyncCursor::class,
+        ReplicaState::class,
+        ReplicaOutbox::class,
+        ReplicaHead::class,
+        HeldReplicaMutation::class,
+        ReplicaProjectionRow::class,
+        BackupWorkRow::class
     ],
-    version = 1,
+    version = 4,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
     exportSchema = true
 )
 abstract class TrackerDatabase : RoomDatabase() {

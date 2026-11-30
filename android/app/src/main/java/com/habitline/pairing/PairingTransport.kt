@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.habitline.sync.SYNC_FRAME_BYTES
 import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.Proxy
@@ -83,18 +84,27 @@ internal class PairingTransport(
 
     fun enrollment(offer: PairOffer, action: String, data: Map<String, Any>): JsonObject {
         require(action in setOf("challenge", "claim", "collection", "certificate"))
-        return request(offer.ip, offer.pairPort, "/v1/pair/$action", offer.ca, offer.fingerprint, data, null)
+        return request(offer.ip, offer.pairPort, "/v1/pair/$action", offer.ca, offer.fingerprint,
+            gson.toJson(data).encodeToByteArray(), null)
     }
 
     fun status(link: PairLink, device: DeviceKey): JsonObject =
         request(link.ip, link.port, "/v1/device/status", link.serverCa, link.serverFingerprint, null, PairKeyManager(device, link.chain(device.publicKey), reportTls))
 
     fun renew(link: PairLink, device: DeviceKey): JsonObject =
-        request(link.ip, link.port, "/v1/device/renew", link.serverCa, link.serverFingerprint, emptyMap(), PairKeyManager(device, link.chain(device.publicKey), reportTls))
+        request(link.ip, link.port, "/v1/device/renew", link.serverCa, link.serverFingerprint, "{}".encodeToByteArray(),
+            PairKeyManager(device, link.chain(device.publicKey), reportTls))
+
+    fun sync(link: PairLink, device: DeviceKey, action: String, data: JsonObject): JsonObject {
+        require(action in setOf("status", "push", "pull", "ack", "requested",
+            "review-start", "review-add", "review-preview", "review-confirm", "conflicts", "conflict-ack"))
+        return request(link.ip, link.port, "/sync/v1/$action", link.serverCa, link.serverFingerprint, data.toString().encodeToByteArray(),
+            PairKeyManager(device, link.chain(device.publicKey), reportTls), SYNC_FRAME_BYTES)
+    }
 
     private fun request(
-        ip: String, port: Int, path: String, ca: String, fingerprint: String, body: Map<String, Any>?,
-        keyManager: PairKeyManager?
+        ip: String, port: Int, path: String, ca: String, fingerprint: String, body: ByteArray?,
+        keyManager: PairKeyManager?, limit: Int = 6144
     ): JsonObject {
         val trust = pinnedServerTrust(ca, fingerprint, ip)
         val tls = SSLContext.getInstance("TLSv1.2").apply {
@@ -109,13 +119,12 @@ internal class PairingTransport(
             connection.readTimeout = 5500
             connection.setRequestProperty("Accept", "application/json")
             if (body != null) {
-                val payload = gson.toJson(body).encodeToByteArray()
-                require(payload.size in 1..6144)
+                require(body.size in 1..limit)
                 connection.requestMethod = "POST"
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
-                connection.setFixedLengthStreamingMode(payload.size)
-                connection.outputStream.use { it.write(payload) }
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.outputStream.use { it.write(body) }
             }
             val code = connection.responseCode
             reportTls?.invoke("cipher=${connection.cipherSuite} status=$code")
@@ -126,19 +135,19 @@ internal class PairingTransport(
                 throw PairFailure(error?.takeIf { it.matches(Regex("[a-z_]{1,40}")) } ?: "unavailable")
             }
             require(connection.contentType?.substringBefore(';') == "application/json")
-            return connection.inputStream.use { parseObject(readBounded(it)) }
+            return connection.inputStream.use { parseObject(readBounded(it, limit)) }
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun readBounded(stream: java.io.InputStream): String {
+    private fun readBounded(stream: java.io.InputStream, limit: Int = 6144): String {
         val output = ByteArrayOutputStream()
         val chunk = ByteArray(2048)
         while (true) {
             val count = stream.read(chunk)
             if (count < 0) return output.toByteArray().decodeToString(throwOnInvalidSequence = true)
-            require(output.size() + count <= 6144)
+            require(output.size() + count <= limit)
             output.write(chunk, 0, count)
         }
     }

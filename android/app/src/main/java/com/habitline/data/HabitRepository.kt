@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.room.withTransaction
 import com.google.gson.Gson
+import com.habitline.backup.BackupStore
+import com.habitline.sync.SyncCapture
+import com.habitline.sync.PROJECTION_PAGE
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.collect
@@ -26,12 +29,13 @@ class HabitRepository(
     private val dao = db.tracker()
     private val progress = db.progress()
     private val gson = Gson()
+    private val replica = SyncCapture(db, BackupStore(db, context.noBackupFilesDir))
     private fun localDate(instant: Instant) = instant.atZone(zone()).toLocalDate()
     private fun profile() = dao.migration()?.profileId ?: migratePreferences(
         dao, prefs.getString("habitline_store_json", null), clock.instant(), zone()
     ).profileId
 
-    suspend fun snapshot() = db.withTransaction {
+    suspend fun snapshot() = replica.write {
         val owner = profile()
         val today = localDate(clock.instant())
         backfillAwards(owner, today)
@@ -142,12 +146,12 @@ class HabitRepository(
     suspend fun addHabit(name: String, icon: String, points: Int) =
         addHabit(uuid(), HabitInput(name, localDate(clock.instant()), icon = icon, points = points.toDouble()))
 
-    suspend fun addHabit(id: String, input: HabitInput) = db.withTransaction {
+    suspend fun addHabit(id: String, input: HabitInput) = replica.write {
         val values = input.validated()
         val owner = profile()
         require(runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false))
         // A saved editor draft keeps its creation ID across retries and process recreation.
-        dao.habit(id)?.let { return@withTransaction it }
+        dao.habit(id)?.let { return@write it }
         check(!dao.wasDeleted(owner, id)) { "This habit was already deleted." }
         val now = clock.instant()
         val stamp = now.toString()
@@ -165,7 +169,7 @@ class HabitRepository(
         habit
     }
 
-    suspend fun updateHabit(id: String, input: HabitInput) = db.withTransaction {
+    suspend fun updateHabit(id: String, input: HabitInput) = replica.write {
         val owner = profile()
         val old = dao.habit(id) ?: throw IllegalArgumentException("This habit was deleted.")
         val schedule = requireNotNull(dao.latestSchedule(id))
@@ -186,7 +190,7 @@ class HabitRepository(
         }
     }
 
-    suspend fun setArchived(id: String, archived: Boolean) = db.withTransaction {
+    suspend fun setArchived(id: String, archived: Boolean) = replica.write {
         val owner = profile()
         val habit = dao.habit(id) ?: throw IllegalArgumentException("This habit was deleted.")
         val schedule = requireNotNull(dao.latestSchedule(id))
@@ -227,7 +231,7 @@ class HabitRepository(
         }
     }
 
-    suspend fun linkHabits(first: String, second: String, kind: String) = db.withTransaction {
+    suspend fun linkHabits(first: String, second: String, kind: String) = replica.write {
         require(first != second && kind in HABIT_LINK_TYPES) { "Choose two habits and a connection type." }
         val owner = profile()
         require(dao.habit(first)?.profileId == owner && dao.habit(second)?.profileId == owner) { "Both habits must exist." }
@@ -238,20 +242,20 @@ class HabitRepository(
         }
     }
 
-    suspend fun unlinkHabits(id: String) = db.withTransaction {
+    suspend fun unlinkHabits(id: String) = replica.write {
         val owner = profile()
-        val link = dao.link(id) ?: return@withTransaction
+        val link = dao.link(id) ?: return@write
         require(dao.habit(link.habitId)?.profileId == owner)
         dao.deleteLink(id)
         dao.insert(Deletion(uuid(), owner, "habit_relationship", id, clock.instant().toString()))
         record(owner, "habit_relationship", id, "delete", mapOf("id" to id))
     }
 
-    suspend fun saveGoal(id: String, editing: Boolean, input: GoalInput) = db.withTransaction {
+    suspend fun saveGoal(id: String, editing: Boolean, input: GoalInput) = replica.write {
         input.validate()
         val owner = profile()
         val previous = progress.goal(owner, id)
-        if (!editing && previous != null) return@withTransaction
+        if (!editing && previous != null) return@write
         require(!editing || previous != null) { "This goal was deleted." }
         validateLinks(owner, input.habitIds)
         val row = LocalGoal(
@@ -267,10 +271,10 @@ class HabitRepository(
         record(owner, "goal", id, if (editing) "update" else "create", mapOf("goal" to row, "links" to links))
     }
 
-    suspend fun saveChallenge(id: String, editing: Boolean, input: ChallengeInput) = db.withTransaction {
+    suspend fun saveChallenge(id: String, editing: Boolean, input: ChallengeInput) = replica.write {
         val owner = profile()
         val previous = progress.challenge(owner, id)
-        if (!editing && previous != null) return@withTransaction
+        if (!editing && previous != null) return@write
         require(!editing || previous != null) { "This challenge was deleted." }
         require(previous == null || previous.kind == input.mode.key) { "The progress measure is fixed for an existing challenge." }
         val hadNoLinks = previous != null && progress.challengeHabits(owner).none { it.challengeId == id }
@@ -289,20 +293,20 @@ class HabitRepository(
         record(owner, "challenge", id, if (editing) "update" else "create", mapOf("challenge" to row, "links" to links))
     }
 
-    suspend fun archiveTarget(id: String, challenge: Boolean, archived: Boolean) = db.withTransaction {
+    suspend fun archiveTarget(id: String, challenge: Boolean, archived: Boolean) = replica.write {
         val owner = profile()
         val today = localDate(clock.instant())
         val operation = if (archived) "archive" else "restore"
         if (challenge) {
-            val old = progress.challenge(owner, id) ?: return@withTransaction
-            if ((old.archivedOn != null) == archived) return@withTransaction
+            val old = progress.challenge(owner, id) ?: return@write
+            if ((old.archivedOn != null) == archived) return@write
             val row = old.copy(archivedOn = today.toString().takeIf { archived })
             progress.update(row)
             earn(owner, listOfNotNull(MilestoneRules(readSnapshot(owner, today)).challenge(row)))
             record(owner, "challenge", id, operation, row)
         } else {
-            val old = progress.goal(owner, id) ?: return@withTransaction
-            if ((old.archivedOn != null) == archived) return@withTransaction
+            val old = progress.goal(owner, id) ?: return@write
+            if ((old.archivedOn != null) == archived) return@write
             val row = old.copy(archivedOn = today.toString().takeIf { archived })
             progress.update(row)
             earn(owner, listOfNotNull(MilestoneRules(readSnapshot(owner, today)).goal(row)))
@@ -310,7 +314,7 @@ class HabitRepository(
         }
     }
 
-    suspend fun deleteTarget(id: String, challenge: Boolean) = db.withTransaction {
+    suspend fun deleteTarget(id: String, challenge: Boolean) = replica.write {
         val owner = profile()
         val deleted = if (challenge) progress.deleteChallenge(owner, id) else progress.deleteGoal(owner, id)
         if (deleted != 0) {
@@ -341,23 +345,23 @@ class HabitRepository(
         dao.save(ProfilePreference(eventId("preference/$owner/$AWARDS_BACKFILLED"), owner, AWARDS_BACKFILLED, "true"))
     }
 
-    suspend fun setCompleted(id: String, day: LocalDate, desired: Boolean, widget: Int? = null) = db.withTransaction {
+    suspend fun setCompleted(id: String, day: LocalDate, desired: Boolean, widget: Int? = null) = replica.write {
         val owner = profile()
         val now = clock.instant()
         val currentDate = localDate(now)
         if (widget != null && (day != currentDate || dao.boundHabit(widget) != id || dao.latestSchedule(id)?.archived != false)) {
-            return@withTransaction
+            return@write
         }
         require(day == currentDate) { "The date changed. Refresh today's habits." }
-        val habit = dao.habit(id) ?: return@withTransaction
+        val habit = dao.habit(id) ?: return@write
         val key = day.toString()
         val prior = dao.completion(id, key)
-        if (desired == (prior != null)) return@withTransaction
+        if (desired == (prior != null)) return@write
         val stamp = now.toString()
         backfillAwards(owner, day)
         if (desired) {
             val schedule = dao.schedule(id, key)
-            if (widget != null && !schedule.scheduledOn(day)) return@withTransaction
+            if (widget != null && !schedule.scheduledOn(day)) return@write
             require(schedule.scheduledOn(day)) { "This habit is not scheduled today." }
             val reward = dao.firstAward(id, key) ?: habit.xpValue
             val row = HabitCompletion(uuid(), id, key, stamp, requireNotNull(schedule).points, reward)
@@ -374,13 +378,17 @@ class HabitRepository(
         }
     }
 
-    suspend fun deleteHabit(id: String) = db.withTransaction {
+    suspend fun deleteHabit(id: String) = replica.write {
         val owner = profile()
-        if (dao.habit(id) == null) return@withTransaction
+        if (dao.habit(id) == null) return@write
         val now = clock.instant()
         backfillAwards(owner, localDate(now))
         val stamp = now.toString()
-        for (row in dao.habitCompletions(id)) undo(owner, row, stamp)
+        while (true) {
+            val page = dao.habitCompletionsPage(id, PROJECTION_PAGE)
+            if (page.isEmpty()) break
+            for (row in page) undo(owner, row, stamp)
+        }
         dao.deleteHabit(id)
         dao.deletePreference(owner, "$REMINDER_WEEKDAYS/$id")
         dao.deletePreference(owner, "$REMINDER_DELIVERED/$id")

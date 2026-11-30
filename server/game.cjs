@@ -35,7 +35,13 @@ module.exports = function installGame({ app, db, requireUser, habitOut, localTod
     FROM xp_events WHERE completion_id=? AND user_id=? AND kind='award'
     ON CONFLICT(completion_id,kind) DO NOTHING
   `)
-  const liveCompletions = db.prepare('SELECT id FROM completions WHERE user_id=? AND (? IS NULL OR habit_id=?)')
+  const reverseLive = db.prepare(`
+    INSERT INTO xp_events
+    SELECT e.completion_id,'reverse',e.user_id,e.habit_id,e.day,-e.amount,?
+    FROM completions c JOIN xp_events e ON e.completion_id=c.id AND e.user_id=c.user_id AND e.kind='award'
+    WHERE c.user_id=? AND (? IS NULL OR c.habit_id=?)
+    ON CONFLICT(completion_id,kind) DO NOTHING
+  `)
   const datesFor = db.prepare('SELECT date FROM completions WHERE user_id=? AND habit_id=? AND date<=? ORDER BY date')
 
   function badge(userId, kind, subject, title, description, day) {
@@ -67,7 +73,7 @@ module.exports = function installGame({ app, db, requireUser, habitOut, localTod
 
   const reverse = (userId, completionId) => reverseEvent.run(new Date().toISOString(), completionId, userId)
   function remove(userId, habitId = null) {
-    for (const { id } of liveCompletions.all(userId, habitId, habitId)) reverse(userId, id)
+    reverseLive.run(new Date().toISOString(), userId, habitId, habitId)
   }
 
   app.get('/api/game', requireUser, (req, res) => {

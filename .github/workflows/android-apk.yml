@@ -13,6 +13,8 @@ on:
       - 'server/portable-*.cjs'
       - 'server/pairing*.cjs'
       - 'tests/pairing.test.cjs'
+      - 'tests/sync-*.test.cjs'
+      - 'server/sync-*.cjs'
       - 'package-lock.json'
       - 'web/src/components/LocalPairing.jsx'
       - 'web/src/lib/backupService.js'

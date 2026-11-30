@@ -1,6 +1,7 @@
 const { createHmac, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto')
 const express = require('express')
-const { AWARDS, LIMIT, pack, unpack, hash, key, logicalKey, counts, normalized, equivalent, fail, originOf } = require('./portable-archive.cjs')
+const { AWARDS, LIMIT, pack, unpack, readArchive, hash, key, normalized, equivalent, fail, originOf } = require('./portable-archive.cjs')
+const { portableWorkspace } = require('./portable-work.cjs')
 
 const MIME = 'application/vnd.habitline.backup+zip'
 const sortable = (values) => [...values].sort()
@@ -18,6 +19,37 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
   const installation = db.prepare('SELECT id FROM portable_installation').get().id
   const source = (owner) => ({ platform: 'laptop', app: 'habitline-web', schema: 'sqlite-stage-f1', installation, profile: owner, xpStep })
   const getMetadata = db.prepare('SELECT type,record_id,value FROM portable_metadata WHERE user_id=?')
+  const getRecordMetadata = db.prepare('SELECT value FROM portable_metadata WHERE user_id=? AND type=? AND record_id=?')
+  // Leave oversized native schedule text in SQLite. It cannot fit a replica operation.
+  const ownedHabit = db.prepare('SELECT * FROM habits WHERE user_id=? AND id=? AND length(CAST(schedule_history AS BLOB))<=262144')
+  db.exec('CREATE INDEX IF NOT EXISTS xp_events_replica_owner_completion ON xp_events(user_id,completion_id)')
+  const replicaScan = {
+    habit: db.prepare('SELECT id FROM habits WHERE user_id=? AND id>? ORDER BY id LIMIT 16'),
+    completion: db.prepare('SELECT id FROM completions WHERE user_id=? AND id>? ORDER BY id LIMIT 16'),
+    link: db.prepare('SELECT id FROM habit_relationships WHERE user_id=? AND id>? ORDER BY id LIMIT 16'),
+    goal: db.prepare('SELECT id FROM goals WHERE user_id=? AND id>? ORDER BY id LIMIT 16'),
+    challenge: db.prepare("SELECT id FROM challenges WHERE owner_id=? AND scope='personal' AND id>? ORDER BY id LIMIT 16"),
+    milestone: db.prepare('SELECT kind,subject_id FROM milestones WHERE user_id=? AND (kind,subject_id)>(?,?) ORDER BY kind,subject_id LIMIT 16'),
+    delete: db.prepare("SELECT record_id AS id FROM portable_metadata WHERE user_id=? AND type='delete' AND record_id>? ORDER BY record_id LIMIT 16"),
+    reverse: db.prepare(`SELECT DISTINCT x.completion_id AS id FROM xp_events x WHERE x.user_id=? AND x.completion_id>?
+      AND NOT EXISTS(SELECT 1 FROM completions c WHERE c.id=x.completion_id AND c.user_id=x.user_id)
+      ORDER BY x.completion_id LIMIT 16`)
+  }
+  const replicaRows = {
+    completion: db.prepare('SELECT * FROM completions WHERE user_id=? AND id=?'),
+    link: db.prepare('SELECT * FROM habit_relationships WHERE user_id=? AND id=?'),
+    goal: db.prepare('SELECT * FROM goals WHERE user_id=? AND id=?'),
+    challenge: db.prepare("SELECT * FROM challenges WHERE owner_id=? AND id=? AND scope='personal'"),
+    milestone: db.prepare('SELECT * FROM milestones WHERE user_id=? AND kind=? AND subject_id=?'),
+    goalLinks: db.prepare('SELECT habit_id FROM goal_habits WHERE goal_id=? ORDER BY habit_id LIMIT 201'),
+    challengeLinks: db.prepare('SELECT habit_id FROM challenge_habits WHERE challenge_id=? AND user_id=? ORDER BY habit_id LIMIT 51'),
+    members: db.prepare('SELECT * FROM challenge_members WHERE challenge_id=? LIMIT 2'),
+    xp: db.prepare('SELECT * FROM xp_events WHERE user_id=? AND completion_id=? ORDER BY kind LIMIT 3')
+  }
+  const archiveXp = db.prepare(`SELECT completion_id,kind FROM xp_events WHERE user_id=?
+    AND (completion_id,kind)>(?,?) ORDER BY completion_id,kind LIMIT 16`)
+  const archiveXpRow = db.prepare('SELECT * FROM xp_events WHERE user_id=? AND completion_id=? AND kind=?')
+  const workspace = portableWorkspace(db)
   const putMetadata = db.prepare('INSERT INTO portable_metadata VALUES (?,?,?,?) ON CONFLICT(user_id,type,record_id) DO UPDATE SET value=excluded.value')
   const delMetadata = db.prepare('DELETE FROM portable_metadata WHERE user_id=? AND type=? AND record_id=?')
   const ledger = db.prepare('SELECT * FROM xp_events WHERE user_id=? ORDER BY rowid')
@@ -31,14 +63,157 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
     challenge: db.prepare('SELECT owner_id AS owner,scope FROM challenges WHERE id=?'),
     xp: db.prepare('SELECT user_id AS owner FROM xp_events WHERE completion_id=? LIMIT 1'),
   }
-  function protectedHabits(owner) {
-    return db.prepare(
+  const protectedQuery = db.prepare(
       "SELECT h.id FROM habits h WHERE h.user_id=? AND (" +
       "EXISTS(SELECT 1 FROM challenge_habits l JOIN challenges c ON c.id=l.challenge_id WHERE l.habit_id=h.id AND (c.scope<>'personal' OR c.owner_id<>h.user_id OR l.user_id<>h.user_id)) OR " +
       "EXISTS(SELECT 1 FROM goal_habits l JOIN goals g ON g.id=l.goal_id WHERE l.habit_id=h.id AND g.user_id<>h.user_id) OR " +
       "EXISTS(SELECT 1 FROM habit_relationships l WHERE (l.habit_id=h.id OR l.related_habit_id=h.id) AND l.user_id<>h.user_id) OR " +
       "EXISTS(SELECT 1 FROM completions c WHERE c.habit_id=h.id AND c.user_id<>h.user_id)) ORDER BY h.id"
-    ).all(owner).map(({ id }) => id)
+    )
+  const protectedHabits = owner => protectedQuery.all(owner).map(({ id }) => id)
+
+  function habitData(h, extra) {
+    const history = JSON.parse(h.schedule_history)
+    const current = { startDate: h.start_date, frequency: JSON.parse(h.frequency), points: h.points, isArchived: Boolean(h.is_archived) }
+    const revisions = [...history, current].map((entry, i) => {
+      const from = i === 0 ? extra.firstEffectiveOn ?? null : history[i-1].until
+      const daily = entry.frequency?.type === 'daily'
+      if (!daily && (entry.frequency?.type !== 'weekly' || !Array.isArray(entry.frequency.days) ||
+        !entry.frequency.days.length || !entry.frequency.days.every(day => Number.isInteger(day) && day >= 0 && day <= 6))) {
+        fail('A saved schedule uses a format this backup cannot preserve.')
+      }
+      return { id: extra.revisionIds?.[from ?? 'initial'] || stableRevision(h.id, from), from, start: entry.startDate,
+        days: daily ? 127 : entry.frequency.days.reduce((mask, day) => mask | (1 << day), 0),
+        frequency: entry.frequency.type, points: entry.points, archived: entry.isArchived }
+    })
+    return {
+      id: h.id, name: h.name, description: h.description, category: h.category, icon: h.icon, priority: h.priority,
+      difficulty: extra.difficulty ?? null, habitType: extra.androidTypeMissing && h.type === 'binary' ? null : h.type,
+      createdAt: h.created_at, updatedAt: extra.updatedAt ?? null, reward: h.xp_value, reminderTime: h.reminder_time,
+      reminderDays: h.reminder_time === extra.reminderTime && h.reminder_time !== null ? extra.reminderDays : null, revisions,
+    }
+  }
+
+  function replicaRecord(owner, type, data) {
+    const record = { type,data }
+    const origin = getRecordMetadata.get(owner,'origin',key(record))
+    if (origin) record.origin = JSON.parse(origin.value)
+    return record
+  }
+
+  function eligibleChallenge(owner, id) {
+    const [member, other] = replicaRows.members.all(id)
+    return member && !other && member.user_id === owner && member.state === 'active' &&
+      member.joined_on === null && member.target_override === null
+  }
+
+  function* replicaIds(entity, query, owner) {
+    let key = entity === 'milestone' ? ['', ''] : ['']
+    for (;;) {
+      const page = query.all(owner,...key)
+      if (!page.length) return
+      yield* page
+      const last = page.at(-1)
+      key = entity === 'milestone' ? [last.kind,last.subject_id] : [last.id]
+    }
+  }
+
+  function* project(owner, archive = false) {
+    const xp = id => replicaRows.xp.all(owner,id).map(r => replicaRecord(owner,'xp',
+      { completion: id,habit: r.habit_id,day: r.day,kind: r.kind,amount: r.amount,at: r.at }))
+    for (const [entity,query] of Object.entries(replicaScan)) {
+      if (archive && entity === 'reverse') continue
+      for (const item of replicaIds(entity,query,owner)) {
+        const id = entity === 'milestone' ? item.kind + '/' + item.subject_id : item.id
+        let data, history = [], at, kind = entity, keyId = id
+        switch (entity) {
+          case 'habit': {
+            const habit = ownedHabit.get(owner,id)
+            try {
+              if (!habit) fail('This backup exceeds the archive record or size limit.')
+              const extra = getRecordMetadata.get(owner,'habit',id)
+              data = habitData(habit, JSON.parse(extra?.value ?? '{}'))
+            } catch (error) { if (archive) throw error; break }
+            if (!archive) data = { ...data,reminderTime: null,reminderDays: null,updatedAt: null }
+            break
+          }
+          case 'completion': {
+            const r = replicaRows.completion.get(owner,id)
+            history = xp(id)
+            data = { id,habit: r.habit_id,day: r.date,at: r.completed_at,points: r.points_earned,
+              xp: history.find(row => row.data.kind === 'award')?.data.amount ?? null }
+            break
+          }
+          case 'link': {
+            const r = replicaRows.link.get(owner,id)
+            const [first,second] = sortable([r.habit_id,r.related_habit_id])
+            data = { id,first,second,kind: r.relationship_type,createdAt: r.created_at }
+            break
+          }
+          case 'goal':
+          case 'challenge': {
+            const r = replicaRows[entity].get(owner,id)
+            if (entity === 'challenge' && !eligibleChallenge(owner,id)) {
+              if (archive) fail('A personal challenge has membership this backup cannot preserve.')
+              break
+            }
+            const links = entity === 'goal' ? replicaRows.goalLinks.all(id) : replicaRows.challengeLinks.all(id,owner)
+            data = { id,title: r.title,description: r.description,target: r.target,start: r.start_date,
+              end: entity === 'goal' ? r.target_date : r.end_date,archivedOn: r.archived_on,
+              habits: links.map(link => link.habit_id),
+              ...(entity === 'goal' ? { createdAt: r.created_at } : { mode: r.mode }) }
+            break
+          }
+          case 'milestone': {
+            const r = replicaRows.milestone.get(owner,item.kind,item.subject_id)
+            if (!AWARDS.test(r.kind) || (r.kind === 'challenge-complete' &&
+                !(replicaRows.challenge.get(owner,r.subject_id) && eligibleChallenge(owner,r.subject_id)) &&
+                !getRecordMetadata.get(owner,'personal-milestone',r.subject_id))) break
+            data = { kind: r.kind,subject: r.subject_id,title: r.title,description: r.description,day: r.earned_on }
+            break
+          }
+          case 'delete': {
+            const r = JSON.parse(getRecordMetadata.get(owner,'delete',id).value)
+            if (archive) { data = r; break }
+            kind = r.entity
+            keyId = r.id
+            if (owned[kind]?.get(keyId)?.owner === owner) continue
+            at = r.at
+            if (kind === 'completion') history = xp(keyId)
+            break
+          }
+          case 'reverse': {
+            if (getRecordMetadata.get(owner,'delete','completion/' + id)) continue
+            kind = 'completion'
+            history = xp(id)
+            at = history.find(row => row.data.kind === 'reverse')?.data.at
+            break
+          }
+        }
+        if (archive) {
+          yield data ? replicaRecord(owner,entity,data) : { omitted: id }
+          continue
+        }
+        yield { entity: kind,id: keyId,unit: data || at ? {
+          entity: kind,id: keyId,record: data ? replicaRecord(owner,kind,data) : null,ledger: history,
+          ...(at ? { at } : {})
+        } : null }
+      }
+    }
+    if (archive) {
+      let after = ['','']
+      for (;;) {
+        const page = archiveXp.all(owner,...after)
+        if (!page.length) break
+        for (const item of page) {
+          const r = archiveXpRow.get(owner,item.completion_id,item.kind)
+          yield replicaRecord(owner,'xp',{ completion: r.completion_id,habit: r.habit_id,day: r.day,
+            kind: r.kind,amount: r.amount,at: r.at })
+        }
+        const last = page.at(-1)
+        after = [last.completion_id,last.kind]
+      }
+    }
   }
 
   function snapshot(owner) {
@@ -46,26 +221,7 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
     const add = (type, data) => records.push({ type, data })
     const meta = new Map(getMetadata.all(owner).map(row => [row.type + '/' + row.record_id, JSON.parse(row.value)]))
     for (const h of db.prepare('SELECT * FROM habits WHERE user_id=? ORDER BY id').all(owner)) {
-      const extra = meta.get('habit/' + h.id) || {}
-      const history = JSON.parse(h.schedule_history)
-      const current = { startDate: h.start_date, frequency: JSON.parse(h.frequency), points: h.points, isArchived: Boolean(h.is_archived) }
-      const revisions = [...history, current].map((entry, i) => {
-        const from = i === 0 ? extra.firstEffectiveOn ?? null : history[i-1].until
-        const daily = entry.frequency?.type === 'daily'
-        if (!daily && (entry.frequency?.type !== 'weekly' || !Array.isArray(entry.frequency.days) ||
-          !entry.frequency.days.length || !entry.frequency.days.every(day => Number.isInteger(day) && day >= 0 && day <= 6))) {
-          fail('A saved schedule uses a format this backup cannot preserve.')
-        }
-        return { id: extra.revisionIds?.[from ?? 'initial'] || stableRevision(h.id, from), from, start: entry.startDate,
-          days: daily ? 127 : entry.frequency.days.reduce((mask, day) => mask | (1 << day), 0),
-          frequency: entry.frequency.type, points: entry.points, archived: entry.isArchived }
-      })
-      add('habit', {
-        id: h.id, name: h.name, description: h.description, category: h.category, icon: h.icon, priority: h.priority,
-        difficulty: extra.difficulty ?? null, habitType: extra.androidTypeMissing && h.type === 'binary' ? null : h.type,
-        createdAt: h.created_at, updatedAt: extra.updatedAt ?? null, reward: h.xp_value, reminderTime: h.reminder_time,
-        reminderDays: h.reminder_time === extra.reminderTime && h.reminder_time !== null ? extra.reminderDays : null, revisions,
-      })
+      add('habit', habitData(h, meta.get('habit/' + h.id) || {}))
     }
     const events = ledger.all(owner)
     const awards = new Map(events.filter(e => e.kind === 'award').map(e => [e.completion_id, e.amount]))
@@ -115,62 +271,99 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
     return row.type === 'xp' ? owned.xp.get(d.completion) :
       row.type === 'delete' ? owned[d.entity]?.get(d.id) : owned[row.type]?.get(d.id)
   }
-  const inspect = (backup, live, owner) => {
-    const current = new Map(live.records.map(row => [key(row), row]))
-    const byOccurrence = new Map(live.records.map(row => [logicalKey(row), row]))
-    const incoming = new Map(backup.records.map(row => [key(row), row]))
-    const added = []
-    const differences = []
-    const blocked = []
-    let matched = 0
-    for (const row of backup.records) {
+  function stageLive(owner, slot) {
+    for (const item of project(owner,true)) {
+      if (item.omitted) workspace.omit(slot,item.omitted)
+      else workspace.stage(slot,item)
+    }
+  }
+  function inspect(backup, live, incoming, merged, owner) {
+    const conflictExamples = []
+    const blocked = new Set()
+    const block = reason => {
+      if (blocked.size < 16) blocked.add(reason)
+      else if (!blocked.has(reason)) blocked.add('Additional records are blocked.')
+    }
+    let matched = 0, added = 0, conflicts = 0
+    for (const row of workspace.rows(incoming)) {
       const d = row.data
-      const existing = current.get(key(row)) ?? byOccurrence.get(logicalKey(row))
+      const existing = workspace.find(live,row)
       if (existing && key(existing) === key(row) && equivalent(existing.data, d) &&
-        equivalent(existing.origin ?? originOf(source(owner)), row.origin ?? originOf(backup.manifest.source))) { matched++; continue }
+        equivalent(existing.origin ?? originOf(source(owner)), row.origin ?? originOf(backup.source))) { matched++; continue }
       if (row.type === 'milestone' && existing) {
-        blocked.push('An earned milestone differs from the saved claim.')
+        block('An earned milestone differs from the saved claim.')
         continue
       }
       const ownership = inputOwner(row)
       if ((ownership && (ownership.owner !== owner || ownership.scope && ownership.scope !== 'personal')) ||
-        (row.type === 'milestone' && live.omittedMilestones.includes(d.kind + '/' + d.subject))) {
-        blocked.push(row.type + ' key is already reserved.')
+        (row.type === 'milestone' && workspace.omitted(live,d.kind + '/' + d.subject))) {
+        block(row.type + ' key is already reserved.')
       } else if (row.type === 'milestone' && d.kind === 'challenge-complete' &&
         owned.challenge.get(d.subject) && (owned.challenge.get(d.subject).owner !== owner || owned.challenge.get(d.subject).scope !== 'personal')) {
-        blocked.push('An earned claim refers to a protected challenge.')
-      } else if (row.type !== 'delete' && d.id && current.has('delete/' + row.type + '/' + d.id)) {
-        blocked.push(row.type + ' ' + d.id + ' has local deletion history.')
-      } else if (row.type === 'delete' && (existing || current.has(d.entity + '/' + d.id))) {
-        blocked.push('A deletion record conflicts with retained history.')
+        block('An earned claim refers to a protected challenge.')
+      } else if (row.type !== 'delete' && d.id && workspace.get(live,'delete/' + row.type + '/' + d.id)) {
+        block(row.type + ' ' + d.id + ' has local deletion history.')
+      } else if (row.type === 'delete' && (existing || workspace.get(live,d.entity + '/' + d.id))) {
+        block('A deletion record conflicts with retained history.')
       } else if (existing) {
-        differences.push(key(row))
-      } else added.push(row)
+        conflicts++
+        if (conflictExamples.length < 8) conflictExamples.push(key(row))
+      } else {
+        added++
+        workspace.add(incoming,row)
+      }
     }
-    const removes = live.records.filter(row => row.type !== 'delete' && row.type !== 'milestone' && !incoming.has(key(row)))
-    const protectedRemoval = live.protected.filter(id => !incoming.has('habit/' + id))
-    if (backup.manifest.source.xpStep !== xpStep && backup.records.some(row => row.type === 'xp' || row.type === 'milestone')) {
-      blocked.push('This backup has a different XP rules step.')
+    let protectedRemoval = 0
+    for (const { id } of protectedQuery.iterate(owner)) if (!workspace.get(incoming,'habit/' + id)) protectedRemoval++
+    if (backup.source.xpStep !== xpStep && (backup.records.xp || backup.records.milestone)) {
+      block('This backup has a different XP rules step.')
     }
-    // A merged graph can fail validation even when the incoming replacement is valid.
     let mergeIssue = null
-    if (!blocked.length && !differences.length) {
-      try { pack(source(owner), [...live.records, ...added]) }
-      catch (error) { mergeIssue = error.message }
+    if (!blocked.size && !conflicts) {
+      try {
+        for (const row of workspace.rows(live)) workspace.stage(merged,row)
+        for (const type of Object.keys(backup.records)) {
+          for (const row of workspace.rows(incoming,type,true)) workspace.stage(merged,row)
+        }
+        workspace.validate(merged,source(owner),true)
+      } catch (error) {
+        if (error.status !== 400) throw error
+        mergeIssue = error.message
+      }
     }
-    return { added, public: { source: backup.manifest.source.platform, exportedAt: backup.manifest.exportedAt,
-      counts: counts(backup.records), added: added.length, matched, replaceRemoves: removes.length,
-      conflicts: differences.length, conflictExamples: differences.slice(0, 8), blocked: [...new Set(blocked)],
-      protectedRemoval: protectedRemoval.length, sharedChallenges: live.sharedChallenges, mergeIssue,
-      canMerge: !blocked.length && !differences.length && !mergeIssue, canReplace: !blocked.length && !protectedRemoval.length } }
+    return { source: backup.source.platform, exportedAt: backup.exportedAt,counts: backup.records,added,matched,
+      replaceRemoves: workspace.removes(live,incoming),conflicts,conflictExamples,blocked: [...blocked],protectedRemoval,
+      sharedChallenges: sharedCount.get(owner).n,mergeIssue,
+      canMerge: !blocked.size && !conflicts && !mergeIssue,canReplace: !blocked.size && !protectedRemoval }
   }
-  function token(owner, archive, state) {
-    return createHmac('sha256', secret).update(JSON.stringify([owner, hash(archive), normalized(state)])).digest('hex')
+  const sharedCount = db.prepare("SELECT count(*) AS n FROM challenges WHERE owner_id=? AND scope<>'personal'")
+  function token(owner, archive, live) {
+    const digest = createHmac('sha256',secret)
+    const add = (tag,value) => digest.update(JSON.stringify([tag,value]) + '\n')
+    add('archive',[owner,hash(archive),sharedCount.get(owner).n])
+    for (const row of workspace.rows(live)) add('row',normalized(row))
+    for (const { id } of workspace.omissions(live)) add('omitted',id)
+    for (const { id } of protectedQuery.iterate(owner)) add('protected',id)
+    return digest.digest('hex')
+  }
+  function staged(owner, archive, action) {
+    const { manifest, records } = readArchive(archive)
+    return workspace.withSlots(3,(incoming,live,merged) => {
+      let ordinal = 0
+      for (const row of records()) {
+        workspace.stage(incoming,row,ordinal++)
+        if (ordinal % 16 === 0) checkpoint('stage')
+      }
+      workspace.validate(incoming)
+      stageLive(owner,live)
+      return action(manifest,live,incoming,merged)
+    })
   }
 
-  function write(owner, records, archiveSource, replace) {
+  function write(owner, rows, archiveSource, replace) {
+    let written = 0
     for (const type of ['habit','completion','link','goal','challenge','xp','milestone','delete']) {
-      for (const row of records.filter(row => row.type === type)) {
+      for (const row of rows(type)) {
         const d = row.data
         const origin = row.origin ?? originOf(archiveSource)
         if (!equivalent(origin, originOf(source(owner)))) putMetadata.run(owner, 'origin', key(row), JSON.stringify(origin))
@@ -216,6 +409,7 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
         } else {
           putMetadata.run(owner, 'delete', d.entity + '/' + d.id, JSON.stringify(d))
         }
+        if (++written % 16 === 0) checkpoint('apply-page')
       }
       checkpoint(type)
     }
@@ -246,36 +440,65 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
     for (const row of live.records.filter(row => row.type === 'delete' && row.origin)) {
       putMetadata.run(owner, 'origin', key(row), JSON.stringify(row.origin))
     }
-    write(owner, backup.records.filter(row => row.type !== 'milestone' || !savedClaims.has(key(row))), backup.manifest.source, true)
+    write(owner, type => backup.records.filter(row => row.type === type && (type !== 'milestone' || !savedClaims.has(key(row)))),
+      backup.manifest.source, true)
+  }
+
+  function applyReplicaRecords(owner, records, origin, updateHabit = false) {
+    if (!db.inTransaction) throw new Error('Replica writes require a database transaction')
+    write(owner, type => records.filter(row => row.type === type), origin, updateHabit)
   }
 
   return {
+    applyReplicaRecords,
+    replicaHabit(owner, id) {
+      const state = { records: [], unsupported: [], omittedMilestones: [], sharedChallenges: 0 }
+      const habit = ownedHabit.get(owner,id)
+      if (!habit) {
+        if (owned.habit.get(id)?.owner === owner) state.unsupported.push('habit/' + id)
+        return state
+      }
+      try {
+        const data = habitData(habit, JSON.parse(getRecordMetadata.get(owner,'habit',id)?.value ?? '{}'))
+        const origin = getRecordMetadata.get(owner,'origin','habit/' + id)
+        state.records.push({ type: 'habit', data, ...(origin ? { origin: JSON.parse(origin.value) } : {}) })
+      } catch {
+        state.unsupported.push('habit/' + id)
+      }
+      return state
+    },
+    replicaSource: source,
+    replicaCandidates: project,
+    replicaExcluded(owner) {
+      return db.prepare("SELECT count(*) AS n FROM challenges WHERE owner_id=? AND scope<>'personal'").get(owner).n
+    },
+    noteReplicaDeletion(owner, entity, id, at = new Date().toISOString()) {
+      putMetadata.run(owner, 'delete', entity + '/' + id, JSON.stringify({ entity, id, at }))
+    },
     recordImportedCompletion: (owner, id) => markImportedCompletion.run(owner, id),
     export: db.transaction(owner => pack(source(owner), snapshot(owner).records)),
     preview(owner, archive) {
-      const backup = unpack(archive)
-      return db.transaction(() => {
-        const live = snapshot(owner)
-        return { ...inspect(backup, live, owner).public, token: token(owner, archive, live) }
-      })()
+      return db.transaction(() => staged(owner,archive,(manifest,live,incoming,merged) => ({
+        ...inspect(manifest,live,incoming,merged,owner),token: token(owner,archive,live)
+      })))()
     },
     apply(owner, archive, previewToken, mode) {
       if (!['merge','replace'].includes(mode)) fail('Choose merge or tracker replacement.')
       if (!/^[a-f0-9]{64}$/.test(previewToken ?? '')) conflict('Load a fresh backup preview.')
-      const backup = unpack(archive)
-      return db.transaction(() => {
-        const live = snapshot(owner)
-        if (!timingSafeEqual(Buffer.from(previewToken), Buffer.from(token(owner, archive, live)))) conflict('Backup preview changed. Review the file again.')
-        const result = inspect(backup, live, owner)
-        if (mode === 'merge' ? !result.public.canMerge : !result.public.canReplace) conflict('Backup conflicts must be resolved before applying it.')
-        if (mode === 'replace') replaceAccount(owner, backup, live)
-        else write(owner, result.added, backup.manifest.source, false)
-        // Check the projected account after applying. Any adapter or integrity error rolls back.
-        const projected = snapshot(owner)
-        unpack(pack(source(owner), projected.records))
+      return db.transaction(() => staged(owner,archive,(manifest,live,incoming,merged) => {
+        if (!timingSafeEqual(Buffer.from(previewToken), Buffer.from(token(owner,archive,live)))) conflict('Backup preview changed. Review the file again.')
+        const result = inspect(manifest,live,incoming,merged,owner)
+        if (mode === 'merge' ? !result.canMerge : !result.canReplace) conflict('Backup conflicts must be resolved before applying it.')
+        if (mode === 'replace') replaceAccount(owner,unpack(archive),snapshot(owner))
+        else write(owner,type => workspace.rows(incoming,type,true),manifest.source,false)
+        workspace.withSlots(1,projected => {
+          stageLive(owner,projected)
+          workspace.validate(projected,source(owner),true)
+        })
         checkpoint('commit')
-        return { mode, added: mode === 'merge' ? result.added.length : backup.records.length, recovery: mode === 'replace' }
-      }).immediate()
+        return { mode, added: mode === 'merge' ? result.added : Object.values(manifest.records).reduce((sum,n) => sum + n,0),
+          recovery: mode === 'replace' }
+      })).immediate()
     },
     recovery(owner) {
       const row = db.prepare('SELECT archive,sha256 FROM portable_recovery WHERE user_id=? ORDER BY rowid DESC LIMIT 1').get(owner)

@@ -7,6 +7,8 @@ const { pairingStore } = require('./pairing-store.cjs')
 const { network, browserBoundary } = require('./pairing-network.cjs')
 const { loadAuthorities, serverCertificate, clientCertificate, fingerprint, token, decode,
   matchesSecret, readCsr, proofValid } = require('./pairing-certificates.cjs')
+const { parseStrictJson } = require('./portable-archive.cjs')
+const { MAX_FRAME: MAX_SYNC_BODY } = require('./sync-protocol.cjs')
 
 const OFFER_LIFE = 5 * 60_000
 const NONCE_LIFE = 35_000
@@ -14,6 +16,11 @@ const RENEW_WINDOW = 2 * 86_400_000
 const DEVICE_PORT = 34443
 const MAX_OFFERS = 8
 const MAX_BODY = 6144
+const SYNC_ROUTES = new Map([
+  ['/sync/v1/status', 'status'], ['/sync/v1/push', 'push'], ['/sync/v1/pull', 'pull'], ['/sync/v1/ack', 'ack'],
+  ...['requested', 'review-start', 'review-add', 'review-preview', 'review-confirm', 'conflicts', 'conflict-ack']
+    .map(action => ['/sync/v1/' + action, action]),
+])
 const TLS_OPTIONS = {
   minVersion: 'TLSv1.2',
   ciphers: 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256',
@@ -35,22 +42,26 @@ function jsonReply(res, status, value) {
   res.end(JSON.stringify(value))
 }
 
-async function body(req, keys) {
+async function body(req, keys, max = MAX_BODY) {
   const length = req.headers['content-length']
   if (req.headers['content-type'] !== 'application/json' || req.headers['content-encoding'] ||
-      req.headers['transfer-encoding'] || !/^[1-9]\d{0,3}$/.test(length || '') || Number(length) > MAX_BODY) {
+      req.headers['transfer-encoding'] || !/^[1-9]\d{0,5}$/.test(length || '')) {
     fail(400)
   }
+  if (Number(length) > max) fail(keys ? 400 : 413, keys ? 'invalid_request' : 'frame_too_large')
   const chunks = []
   let received = 0
   for await (const chunk of req) {
     received += chunk.length
-    if (received > MAX_BODY) fail(400)
+    if (received > max) fail(413, 'frame_too_large')
     chunks.push(chunk)
   }
   let value
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) } catch { fail(400) }
-  if (received !== Number(length) || !exact(value, keys)) fail(400)
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
+    value = keys ? JSON.parse(text) : parseStrictJson(text)
+  } catch { fail(400) }
+  if (received !== Number(length) || (keys && !exact(value, keys))) fail(400)
   return value
 }
 
@@ -68,10 +79,11 @@ function limited() {
   }
 }
 
-function pairingService({ db, dataDir, clock = Date.now, adapter = network, devicePort = DEVICE_PORT, verifyCsr = readCsr, observeDeviceTls }) {
+function pairingService({ db, dataDir, clock = Date.now, adapter = network, devicePort = DEVICE_PORT, verifyCsr = readCsr, observeDeviceTls, sync }) {
   const store = pairingStore(db)
   const offers = new Map()
   const rates = { enrollment: limited(), device: limited() }
+  const syncRate = limited()
   let config = store.configuration()
   let enabled = null
   let selectedAtRequest = false
@@ -349,6 +361,27 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
     if (!req.socket.authorized || !peer?.raw) fail(403, 'unregistered')
     assertPeerValidity(peer, clock())
     const identity = fingerprint(peer.raw)
+    const syncAction = SYNC_ROUTES.get(req.url)
+    if (sync && typeof sync[syncAction] === 'function' && req.method === 'POST') {
+      const before = store.forRenewal(identity, clock())
+      if (!before || before.account !== config?.account) fail(403, 'credential_unavailable')
+      if (!syncRate(before.id, clock())) fail(429, 'rate_limited')
+      const input = await body(req, null, MAX_SYNC_BODY)
+      assertNetwork(current, req)
+      const now = clock()
+      assertPeerValidity(peer, now)
+      const registration = store.forRenewal(identity, now)
+      if (!registration || registration.account !== config?.account) fail(403, 'credential_unavailable')
+      try {
+        return sync[syncAction]({ account: registration.account, device: registration.id,
+          profile: registration.profile, installation: registration.installation }, input)
+      } catch (error) {
+        if ([400, 403, 409, 413].includes(error.status) && /^[a-z_]{1,48}$/.test(error.code || '')) {
+          fail(error.status, error.code, 'The synchronization request was rejected.')
+        }
+        fail(500, 'sync_error', 'Synchronization could not be committed.')
+      }
+    }
     if (req.url === '/v1/device/status' && req.method === 'GET' &&
         !req.headers['content-length'] && !req.headers['transfer-encoding']) {
       const result = store.status(identity, clock())
@@ -505,8 +538,8 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
   }
 }
 
-function installPairing(app, db, dataDir, requireUser) {
-  const service = pairingService({ db, dataDir })
+function installPairing(app, db, dataDir, requireUser, sync) {
+  const service = pairingService({ db, dataDir, sync })
   const router = express.Router()
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store')

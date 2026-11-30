@@ -149,6 +149,49 @@ class BackupRoomTest {
         }
     }
 
+    @Test fun pagedPortableMergeRollsBackAtStagingAndApply(): Unit = runBlocking {
+        val filename = "portable-pages-${uuid()}.db"
+        val destination = Room.databaseBuilder(context,TrackerDatabase::class.java,filename).build()
+        val root = root()
+        try {
+            val owner = profile(destination)
+            destination.withTransaction {
+                destination.progress().insertMilestones(listOf(Milestone(uuid(),owner,"level","2","Existing claim","","2026-01-01")))
+            }
+            val source = jsonObject("platform" to "laptop","app" to "habitline-web","schema" to "sqlite-stage-f1",
+                "installation" to "scale-fixture","profile" to "scale-fixture","xpStep" to 100)
+            val records = List(80) {
+                BackupRecord("milestone",jsonObject("kind" to "goal-target","subject" to "goal-$it",
+                    "title" to "Claim $it","description" to "","day" to "2026-01-03"))
+            }
+            val archive = BackupArchive.pack(source,records,stamp)
+            var interrupt: String? = null
+            val store = BackupStore(destination,root) { if (it == interrupt) error("Interrupted $it") }
+            val preview = store.preview(archive)
+            assertEquals(80,preview.additions)
+            for (phase in listOf("stage","apply-page")) {
+                interrupt = phase
+                assertTrue(runCatching { store.apply(archive,preview,false) }.isFailure)
+                destination.withTransaction {
+                    assertEquals("2026-01-01",destination.progress().milestones(owner).single().earnedOn)
+                    destination.openHelper.writableDatabase.query("SELECT 1 FROM portable_work LIMIT 1").use {
+                        assertFalse(it.moveToFirst())
+                    }
+                }
+            }
+            interrupt = null
+            assertEquals(80,store.apply(archive,preview,false))
+            assertEquals(80,store.preview(archive).matches)
+            destination.withTransaction {
+                assertEquals(81,destination.progress().milestones(owner).size)
+                destination.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
+            }
+        } finally {
+            destination.close()
+            context.deleteDatabase(filename)
+        }
+    }
+
     @Test fun importedHistorySkipsMilestoneBackfillAcrossMergeAndReplacement(): Unit = runBlocking {
         val source = db()
         val destination = db()

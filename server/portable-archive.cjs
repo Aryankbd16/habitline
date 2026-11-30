@@ -156,25 +156,24 @@ const logicalKey = ({ type, data: d }) => type === 'completion' ? 'completion/' 
   type === 'link' ? 'link/' + [d.first,d.second].sort().join('/') : key({ type, data: d })
 const counts = (records) => Object.fromEntries(TYPES.map(type => [type, records.filter(row => row.type === type).length]))
 
-function validate(records) {
-  verify(Array.isArray(records) && records.length <= MAX_ROWS, 'Backup contains too many records.')
-  const index = new Map()
-  const logical = new Set()
-  const revisions = new Set()
-  for (const row of records) {
-    const shape = { type: enumOf(...TYPES), data: object }
-    if (row && Object.hasOwn(row, 'origin')) shape.origin = origin
-    verify(fields(shape, row) && fields(SHAPES[row.type], row.data), 'Invalid backup record fields.')
+function validateRecord(row) {
+  const shape = { type: enumOf(...TYPES), data: object }
+  if (row && Object.hasOwn(row, 'origin')) shape.origin = origin
+  verify(fields(shape, row) && fields(SHAPES[row.type], row.data), 'Invalid backup record fields.')
+}
+
+function validateRecords(records, index) {
+  let count = 0
+  for (const row of records()) {
+    verify(++count <= MAX_ROWS, 'Backup contains too many records.')
+    validateRecord(row)
     const { type, data: d } = row
-    verify(!index.has(key(row)) && !logical.has(logicalKey(row)), 'Duplicate backup record or occurrence.')
-    index.set(key(row), d)
-    logical.add(logicalKey(row))
+    verify(index.add(row), 'Duplicate backup record or occurrence.')
     if (type === 'habit') {
       verify(d.reminderTime !== null || d.reminderDays === null, 'Backup contains days for a disabled reminder.')
       for (const [i, item] of d.revisions.entries()) {
-        verify(!revisions.has(item.id) && (!i || item.from !== null && item.from > (d.revisions[i-1].from ?? '')),
+        verify(index.revision(item.id) && (!i || item.from !== null && item.from > (d.revisions[i-1].from ?? '')),
           'Duplicate or unordered schedule revisions.')
-        revisions.add(item.id)
       }
     }
     if (type === 'goal' || type === 'challenge') {
@@ -185,11 +184,11 @@ function validate(records) {
       }
     }
   }
-  const hasHabit = (habit) => index.has('habit/' + habit)
-  for (const { type, data: d } of records) {
+  const hasHabit = (habit) => !!index.get('habit/' + habit)
+  for (const { type, data: d } of records()) {
     if (type === 'completion') {
       const award = index.get('xp/' + d.id + '/award')
-      verify(hasHabit(d.habit) && d.xp === (award?.amount ?? null) && !index.has('xp/' + d.id + '/reverse'),
+      verify(hasHabit(d.habit) && d.xp === (award?.amount ?? null) && !index.get('xp/' + d.id + '/reverse'),
         'Completion has an invalid habit or XP lifecycle.')
     }
     if (type === 'link') verify(d.first < d.second && hasHabit(d.first) && hasHabit(d.second), 'Invalid habit relationship.')
@@ -205,8 +204,27 @@ function validate(records) {
       }
       if (mark) verify(mark.habit === d.habit && mark.day === d.day, 'XP award belongs to a different occurrence.')
     }
-    if (type === 'delete') verify(!index.has(d.entity + '/' + d.id), 'Backup contains a live and deleted record with the same ID.')
+    if (type === 'delete') verify(!index.get(d.entity + '/' + d.id), 'Backup contains a live and deleted record with the same ID.')
   }
+}
+
+function validate(records) {
+  verify(Array.isArray(records) && records.length <= MAX_ROWS, 'Backup contains too many records.')
+  const index = new Map(), logical = new Set(), revisions = new Set()
+  validateRecords(() => records, {
+    add(row) {
+      if (index.has(key(row)) || logical.has(logicalKey(row))) return false
+      index.set(key(row),row.data)
+      logical.add(logicalKey(row))
+      return true
+    },
+    revision(id) {
+      if (revisions.has(id)) return false
+      revisions.add(id)
+      return true
+    },
+    get: key => index.get(key)
+  })
   return records
 }
 
@@ -227,12 +245,13 @@ function pack(source, records, exportedAt = new Date().toISOString()) {
   return archive
 }
 
-function unpack(archive) {
+function readArchive(archive) {
   const [header, rows] = unzip(archive)
   verify(header.length <= 8192, 'Backup manifest is too large.')
-  let headerText, rowsText
-  try { headerText = decoder.decode(header); rowsText = decoder.decode(rows) } catch { fail('Backup must use valid UTF-8.') }
-  const manifest = json(headerText)
+  const decode = bytes => {
+    try { return decoder.decode(bytes) } catch { fail('Backup must use valid UTF-8.') }
+  }
+  const manifest = json(decode(header))
   verify(manifest?.format === 'habitline-backup' && manifest.version === 1, 'Unsupported Habitline backup format or version.')
   verify(fields({ format: enumOf('habitline-backup'), version: enumOf(1), exportedAt: instant,
     source: (s) => fields({ platform: enumOf('android', 'laptop'), app: (v) => nonblank(v,64),
@@ -240,13 +259,27 @@ function unpack(archive) {
     records: (n) => fields(Object.fromEntries(TYPES.map(type => [type, integer(0, MAX_ROWS)])), n),
     bytes: integer(0,LIMIT), sha256: (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) }, manifest), 'Invalid backup manifest.')
   verify(manifest.bytes === rows.length && manifest.sha256 === hash(rows), 'Backup data SHA-256 differs.')
-  verify(!rowsText || rowsText.endsWith('\n'), 'Backup records have an incomplete final line.')
-  const lines = rowsText ? rowsText.slice(0,-1).split('\n') : []
-  verify(lines.length <= MAX_ROWS && lines.every(line => Buffer.byteLength(line) <= MAX_LINE), 'Backup contains oversized records.')
-  const records = validate(lines.map(json))
-  const actual = counts(records)
-  verify(TYPES.every(type => actual[type] === manifest.records[type]), 'Backup record counts differ.')
+  verify(!rows.length || rows.at(-1) === 10, 'Backup records have an incomplete final line.')
+  function* records() {
+    const actual = counts([])
+    let count = 0
+    for (let start = 0; start < rows.length;) {
+      const end = rows.indexOf(10,start)
+      verify(++count <= MAX_ROWS && end - start <= MAX_LINE, 'Backup contains oversized records.')
+      const row = json(decode(rows.subarray(start,end)))
+      validateRecord(row)
+      actual[row.type]++
+      yield row
+      start = end + 1
+    }
+    verify(TYPES.every(type => actual[type] === manifest.records[type]), 'Backup record counts differ.')
+  }
   return { manifest, records }
+}
+
+function unpack(archive) {
+  const { manifest, records } = readArchive(archive)
+  return { manifest, records: validate([...records()]) }
 }
 
 function normalized(value) {
@@ -255,4 +288,5 @@ function normalized(value) {
   return value
 }
 const equivalent = (a, b) => JSON.stringify(normalized(a)) === JSON.stringify(normalized(b))
-module.exports = { LIMIT, AWARDS, TYPES, counts, pack, unpack, zip, hash, key, logicalKey, validate, normalized, equivalent, fail, originOf }
+module.exports = { LIMIT, MAX_LINE, MAX_ROWS, AWARDS, TYPES, counts, pack, unpack, readArchive, zip, hash, key, logicalKey,
+  validate, validateRecord, validateRecords, normalized, equivalent, fail, originOf, parseStrictJson: json }
