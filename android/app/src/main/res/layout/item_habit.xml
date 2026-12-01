@@ -2,49 +2,75 @@
 <com.google.android.material.card.MaterialCardView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/habit_card"
     style="@style/Habitline.Card"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="8dp">
+    android:layout_marginTop="10dp"
+    app:cardCornerRadius="18dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:paddingStart="12dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp">
+
+        <View
+            android:id="@+id/habit_accent_bar"
+            android:layout_width="4dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_pill_soft" />
+
         <LinearLayout
             android:id="@+id/habit_detail"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:minHeight="56dp"
-            android:gravity="center_vertical"
-            android:orientation="vertical"
             android:background="?attr/selectableItemBackground"
-            android:paddingStart="12dp"
-            android:paddingEnd="8dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp">
+            android:gravity="center_vertical"
+            android:minHeight="52dp"
+            android:orientation="vertical"
+            android:paddingVertical="4dp"
+            android:paddingEnd="8dp">
+
             <TextView
                 android:id="@+id/habitName"
-                style="@style/Habitline.Section"
+                style="@style/Habitline.CardTitle"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content" />
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="2" />
+
             <TextView
                 android:id="@+id/habitMeta"
                 style="@style/Habitline.Caption"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp" />
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1" />
+
+            <LinearLayout
+                android:id="@+id/habit_badges"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal"
+                android:visibility="gone" />
         </LinearLayout>
+
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/checkButton"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
-            android:layout_marginEnd="4dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/toggle_complete"
-            android:padding="13dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             app:srcCompat="@drawable/ic_core_pending" />
     </LinearLayout>

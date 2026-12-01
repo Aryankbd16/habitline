@@ -15,9 +15,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -78,12 +81,33 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         model = ViewModelProvider(this)[MainViewModel::class.java]
         binding = ActivityMainBinding.inflate(layoutInflater)
         if (savedInstanceState == null) openNativeHabit(intent)
         setContentView(binding.root)
-        WindowInsetsControllerCompat(window, binding.root).isAppearanceLightNavigationBars =
-            resources.getBoolean(R.bool.light_system_bars)
+        val controller = WindowInsetsControllerCompat(window, binding.root)
+        val lightBars = resources.getBoolean(R.bool.light_system_bars)
+        controller.isAppearanceLightStatusBars = lightBars
+        controller.isAppearanceLightNavigationBars = lightBars
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mainRoot) { _, windowInsets ->
+            val sys = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            binding.topBarContainer.updatePadding(top = sys.top, left = sys.left, right = sys.right)
+            val navVisible = binding.bottomNavContainer.isVisible
+            binding.bottomNavContainer.updatePadding(
+                bottom = if (ime.bottom > 0) 0 else sys.bottom,
+                left = sys.left,
+                right = sys.right
+            )
+            val contentBottom = when {
+                ime.bottom > 0 -> ime.bottom
+                !navVisible -> sys.bottom
+                else -> 0
+            }
+            binding.content.updatePadding(left = sys.left, right = sys.right, bottom = contentBottom)
+            WindowInsetsCompat.CONSUMED
+        }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         binding.navigation.setOnItemSelectedListener { item ->
             tabItems.entries.firstOrNull { it.value == item.itemId }?.let {
@@ -121,7 +145,9 @@ class MainActivity : AppCompatActivity() {
                     model.message.collect { message ->
                         if (!message.isNullOrBlank()) {
                             Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).apply {
-                                if (binding.navigation.isVisible) setAnchorView(binding.navigation)
+                                setBackgroundTint(getColor(R.color.app_surface_elevated))
+                                setTextColor(getColor(R.color.app_text))
+                                if (binding.bottomNavContainer.isVisible) setAnchorView(binding.bottomNavContainer)
                             }.show()
                             model.clearMessage()
                         }
@@ -201,7 +227,9 @@ class MainActivity : AppCompatActivity() {
         val route = if (loading) "loading" else "unavailable"
         if (activeRoute == route) return
         switchScreen(route, R.string.app_name, back = false)
+        binding.bottomNavContainer.isVisible = false
         binding.navigation.isVisible = false
+        ViewCompat.requestApplyInsets(binding.mainRoot)
         val status = ScreenStorageBinding.inflate(layoutInflater, content, false)
         content.addView(status.root)
         status.message.setText(if (loading) R.string.local_storage_loading else R.string.storage_recovery_message)
@@ -226,7 +254,9 @@ class MainActivity : AppCompatActivity() {
                 else if (model.editor?.getBoolean("editing") == true) R.string.edit_habit else R.string.new_habit_title
         }
         switchScreen(route, title, back = tab == null)
+        binding.bottomNavContainer.isVisible = tab != null
         binding.navigation.isVisible = tab != null
+        ViewCompat.requestApplyInsets(binding.mainRoot)
         if (tab != null) {
             changingBar = true
             binding.navigation.selectedItemId = tabItems.getValue(tab)
@@ -245,6 +275,7 @@ class MainActivity : AppCompatActivity() {
                 else -> editorScreen()
             }
         }
+        content.getChildAt(0)?.animateRiseIn()
     }
 
     private fun switchScreen(route: String, title: Int, back: Boolean) {
@@ -253,6 +284,7 @@ class MainActivity : AppCompatActivity() {
         renderer = null
         activeRoute = route
         binding.toolbar.setTitle(title)
+        binding.brandBadge.isVisible = !back
         if (back) {
             binding.toolbar.setNavigationIcon(R.drawable.ic_back)
             binding.toolbar.setNavigationContentDescription(R.string.navigate_back)

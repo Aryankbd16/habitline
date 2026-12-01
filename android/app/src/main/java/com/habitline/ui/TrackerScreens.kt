@@ -25,7 +25,10 @@ import com.habitline.data.DayProgress
 import com.habitline.data.HABIT_LINK_TYPES
 import com.habitline.data.HabitInput
 import com.habitline.data.LocalHabit
+import com.habitline.data.TargetProgressCalculator
 import com.habitline.data.TrackerSnapshot
+import com.habitline.data.levelFor
+import com.habitline.data.xp
 import com.habitline.databinding.ItemHabitBinding
 import com.habitline.databinding.ScreenCalendarBinding
 import com.habitline.databinding.ScreenDashboardBinding
@@ -62,6 +65,26 @@ internal fun MainActivity.dashboardScreen(): ScreenRenderer {
     content.addView(binding.root)
     var lastSnapshot: TrackerSnapshot? = null
     var buttons = emptyList<View>()
+    val numFmt = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }
+
+    val openRewards = {
+        model.progressPanel = ProgressPanel.REWARDS
+        model.selectTab(Tab.PROGRESS)
+    }
+    val openGoals = {
+        model.progressPanel = ProgressPanel.GOALS
+        model.selectTab(Tab.PROGRESS)
+    }
+    val openAnalytics = {
+        model.progressPanel = ProgressPanel.ANALYTICS
+        model.selectTab(Tab.PROGRESS)
+    }
+
+    binding.dashboardLevelPill.setOnClickListener { openRewards() }
+    binding.dashXpCard.setOnClickListener { openRewards() }
+    binding.dashboardGoalsViewAll.setOnClickListener { openGoals() }
+    binding.dashboardAnalyticsLink.setOnClickListener { openAnalytics() }
+
     return { state, now, busy ->
         val greeting = getString(when (now.hour) {
             in 5..11 -> R.string.good_morning
@@ -69,41 +92,117 @@ internal fun MainActivity.dashboardScreen(): ScreenRenderer {
             else -> R.string.good_evening
         })
         binding.greeting.text = if (state.settings.name.isBlank()) greeting
-            else getString(R.string.greeting_name, greeting, state.settings.name)
+        else getString(R.string.greeting_name, greeting, state.settings.name)
         binding.fabAdd.isEnabled = !busy
+
         if (state != lastSnapshot) {
             lastSnapshot = state
             binding.todayDate.text = state.today.display(FormatStyle.FULL)
             binding.fabAdd.setOnClickListener { model.openEditor(state) }
+
+            val level = levelFor(state.progress.xp())
+            binding.dashboardLevelPill.text = getString(R.string.dashboard_xp_level, level.level, numFmt.format(level.xp))
+            binding.dashXpValue.text = "${numFmt.format(level.xp)} XP"
+
             val today = state.day(state.today)
             binding.dailyPercent.text = today.percent?.let { NumberFormat.getPercentInstance().format(it / 100.0) }.orEmpty()
-            binding.dailyRing.setProgressCompat(today.percent ?: 0, true)
+            binding.dailyRing.setProgressCompat(today.percent ?: 0, animationsEnabled())
             binding.dailyRing.isVisible = today.percent != null
             (binding.dailyRing.parent as View).isVisible = today.percent != null
+
             binding.dailyTotals.text = if (today.scheduled == 0) getString(R.string.no_scheduled_today)
-                else getString(R.string.daily_totals, today.scheduled, today.completedScheduled, today.remaining)
-            binding.emptyState.isVisible = state.habits.isEmpty()
+            else getString(R.string.daily_totals, today.scheduled, today.completedScheduled, today.remaining)
+
+            val earnedToday = today.occurrences.sumOf { occ ->
+                if (occ.completion != null) occ.completion.pointsEarned else 0.0
+            }
+            val possibleToday = today.occurrences.filter { it.scheduled }.sumOf { occ ->
+                state.schedule(occ.habit.id, state.today)?.points ?: 0.0
+            }
+            binding.dailyFocusPoints.isVisible = today.scheduled > 0 || earnedToday > 0
+            binding.dailyFocusPoints.text = getString(
+                R.string.dashboard_focus_points,
+                numFmt.format(earnedToday),
+                numFmt.format(possibleToday)
+            )
+
+            binding.emptyCard.isVisible = state.habits.isEmpty()
             binding.emptyState.setText(R.string.no_habits_dashboard)
 
+            val scheduledToday = today.occurrences.filter { it.scheduled }
+                .sortedBy { HabitInput.priorities.indexOf(it.habit.priority) }
+            binding.todaysCountPill.text = scheduledToday.size.toString()
+
             binding.habitRows.removeAllViews()
-            buttons = today.occurrences.filter { it.scheduled }
-                .sortedBy { HabitInput.priorities.indexOf(it.habit.priority) }.map { occurrence ->
-                    val habit = occurrence.habit
-                    val row = HabitRow(habit, habit.categoryLabel(), occurrence.completion != null)
-                    addHabitRow(binding.habitRows, row, state.today).checkButton
-                }
+            buttons = scheduledToday.map { occurrence ->
+                val habit = occurrence.habit
+                val schedule = state.schedule(habit.id, state.today)
+                val row = HabitRow(
+                    habit = habit,
+                    subtitle = habit.categoryLabel(),
+                    done = occurrence.completion != null,
+                    points = schedule?.points,
+                    xpValue = habit.xpValue,
+                    streak = state.streak(habit.id)
+                )
+                addHabitRow(binding.habitRows, row, state.today).checkButton
+            }
+
             val recent = (0L..6L).map { state.day(state.today.minusDays(it)) }
             val scheduled = recent.sumOf { it.scheduled }
+            val recentDone = recent.sumOf { it.completedScheduled }
+            binding.dashWeeklyValue.text = "$recentDone/$scheduled"
             binding.weeklySummary.text = if (scheduled == 0) getString(R.string.weekly_empty)
-                else getString(R.string.weekly_summary, recent.sumOf { it.completedScheduled }, scheduled)
+            else getString(R.string.weekly_summary, recentDone, scheduled)
+
             val best = state.habits.maxOfOrNull { state.streak(it.id) } ?: 0
+            binding.dashStreakValue.text = "${best}d"
             binding.streakSummary.isVisible = best > 0
             binding.streakSummary.text = resources.getQuantityString(R.plurals.best_streak, best, best)
+
             val last = state.completions.asSequence().filter { it.day <= state.today.toString() }
                 .maxWithOrNull(compareBy({ it.day }, { it.completedAt.orEmpty() }))
             val habit = last?.let { completion -> state.habits.find { it.id == completion.habitId } }
             binding.recentCompletion.text = if (habit == null || last == null) getString(R.string.no_completions)
-                else getString(R.string.recent_completion, habit.name, LocalDate.parse(last.day).display())
+            else getString(R.string.recent_completion, habit.name, LocalDate.parse(last.day).display())
+
+            // Active goals preview
+            val calculator = TargetProgressCalculator(state)
+            val activeGoals = state.progress.goals
+                .filter { it.archivedOn == null }
+                .map { it to calculator.goal(it) }
+                .filter { !it.second.complete }
+                .take(2)
+            binding.dashboardGoalsCard.isVisible = activeGoals.isNotEmpty()
+            binding.dashboardGoalsRows.removeAllViews()
+            for ((goal, progress) in activeGoals) {
+                val (rowCard, rowInner) = makeCard(elevated = true, radiusDp = 14, paddingDp = 12)
+                val topRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val titleView = TextView(this).apply {
+                    text = goal.title
+                    setTextAppearance(R.style.Habitline_CardTitle)
+                    maxLines = 1
+                }
+                val pctView = TextView(this).apply {
+                    text = "${progress.value}/${progress.target} · ${progress.percent}%"
+                    setTextAppearance(R.style.Habitline_Caption)
+                    setTextColor(colorRes(R.color.app_primary))
+                    setTypeface(typeface, Typeface.BOLD)
+                    fontFeatureSettings = "tnum"
+                }
+                topRow.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                topRow.addView(pctView)
+                rowInner.addView(topRow)
+                val meter = makeProgressMeter(progress.percent)
+                rowInner.addView(meter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+                rowCard.setOnClickListener { openGoals() }
+                binding.dashboardGoalsRows.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = dp(10)
+                })
+            }
         }
         buttons.forEach { it.isEnabled = !busy }
     }
@@ -118,6 +217,16 @@ internal fun MainActivity.habitsScreen(): ScreenRenderer {
     var current: TrackerSnapshot? = null
     var busy = false
 
+    fun styleSegment(button: MaterialButton, selected: Boolean) {
+        if (selected) {
+            button.backgroundTintList = ColorStateList.valueOf(getColor(R.color.app_primary))
+            button.setTextColor(getColor(R.color.app_on_primary))
+        } else {
+            button.backgroundTintList = ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
+            button.setTextColor(getColor(R.color.app_muted))
+        }
+    }
+
     fun updateList() {
         val state = current ?: return
         val archived = model.showArchived
@@ -125,10 +234,20 @@ internal fun MainActivity.habitsScreen(): ScreenRenderer {
         binding.archivedHabits.isEnabled = !archived
         binding.activeHabits.isSelected = !archived
         binding.archivedHabits.isSelected = archived
+        styleSegment(binding.activeHabits, !archived)
+        styleSegment(binding.archivedHabits, archived)
+
         val rows = state.habits.filter { (state.latestSchedule(it.id)?.archived == true) == archived }.map {
-            HabitRow(it, getString(R.string.meta_pair, it.categoryLabel(), scheduleLabel(state.latestSchedule(it.id)?.weekdayMask)))
+            val schedule = state.latestSchedule(it.id)
+            HabitRow(
+                habit = it,
+                subtitle = getString(R.string.meta_pair, it.categoryLabel(), scheduleLabel(schedule?.weekdayMask)),
+                points = schedule?.points,
+                xpValue = it.xpValue,
+                streak = if (archived) 0 else state.streak(it.id)
+            )
         }
-        binding.habitsEmpty.isVisible = rows.isEmpty()
+        binding.habitsEmptyCard.isVisible = rows.isEmpty()
         binding.habitsEmpty.setText(if (archived) R.string.empty_archived else R.string.empty_active)
         binding.newHabit.isEnabled = !busy
         adapter.submitList(rows)
@@ -154,25 +273,35 @@ internal fun MainActivity.detailScreen(id: String): ScreenRenderer {
         val schedule = state.latestSchedule(id)
         if (habit == null || schedule == null) {
             binding.detailName.setText(R.string.habit_unavailable)
-            listOf(binding.detailStatus, binding.detailDescription, binding.detailSchedule, binding.detailStart,
-                binding.detailPoints, binding.editHabit, binding.habitAnalytics, binding.habitReminder, binding.archiveHabit, binding.deleteHabit,
-                binding.relationshipCard).forEach { it.isVisible = false }
-            binding.detailHistory.setText(R.string.no_completions)
+            listOf(
+                binding.detailStatus, binding.detailStreakPill, binding.detailDescription,
+                binding.detailMetadataCard, binding.detailHistoryCard,
+                binding.editHabit, binding.habitAnalytics, binding.habitReminder,
+                binding.archiveHabit, binding.deleteHabit, binding.relationshipCard
+            ).forEach { it.isVisible = false }
             return@render
         }
+        listOf(binding.detailStatus, binding.detailMetadataCard, binding.detailHistoryCard,
+            binding.editHabit, binding.habitAnalytics, binding.habitReminder,
+            binding.archiveHabit, binding.deleteHabit).forEach { it.isVisible = true }
+
         binding.detailName.text = getString(R.string.habit_row, habit.icon, habit.name)
         val category = getString(R.string.meta_pair, habit.categoryLabel(), priorityLabel(habit.priority))
         binding.detailStatus.text = if (schedule.archived) getString(R.string.meta_pair, category, getString(R.string.archived)) else category
+        val streak = if (schedule.archived) 0 else state.streak(id)
+        binding.detailStreakPill.isVisible = streak > 0
+        binding.detailStreakPill.text = getString(R.string.habit_streak_chip, streak)
+
         binding.detailDescription.text = habit.description
         binding.detailDescription.isVisible = habit.description.isNotBlank()
         binding.detailSchedule.text = scheduleLabel(schedule.weekdayMask)
-        binding.detailSchedule.setPadding(0, if (habit.description.isBlank()) 0 else binding.root.dp(12), 0, 0)
         binding.detailStart.text = getString(R.string.start_date, LocalDate.parse(schedule.startDate).display())
         val points = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 340 }.format(schedule.points)
         binding.detailPoints.text = getString(R.string.points_and_xp_display, points, habit.xpValue)
+        binding.detailHeatmap.bind(state, id)
         val history = state.completions.asReversed().asSequence()
             .filter { it.habitId == id && it.day <= state.today.toString() }.take(7)
-            .joinToString("\n") { LocalDate.parse(it.day).display() }
+            .joinToString("\n") { "•  ${LocalDate.parse(it.day).display()}" }
         binding.detailHistory.text = history.ifEmpty { getString(R.string.no_completions) }
         showRelationships(binding, state, id, busy)
         binding.editHabit.isEnabled = !busy
@@ -212,9 +341,13 @@ private fun MainActivity.showRelationships(binding: ScreenDetailBinding, state: 
     for (link in links) {
         val other = if (link.habitId == id) link.relatedHabitId else link.habitId
         val partner = state.habits.find { it.id == other } ?: continue
-        val button = MaterialButton(this).apply {
-            text = getString(R.string.meta_pair, partner.name, link.kind)
+        val button = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "${partner.icon} ${partner.name} · ${link.kind}"
             setAllCaps(false)
+            cornerRadius = dp(12)
+            strokeColor = ColorStateList.valueOf(getColor(R.color.app_outline_strong))
+            backgroundTintList = ColorStateList.valueOf(getColor(R.color.app_surface_elevated))
+            setTextColor(getColor(R.color.app_text))
             contentDescription = getString(R.string.remove_relationship, partner.name)
             minHeight = dp(48)
             isEnabled = !busy
@@ -225,7 +358,7 @@ private fun MainActivity.showRelationships(binding: ScreenDetailBinding, state: 
                     .setPositiveButton(R.string.remove) { _, _ -> model.unlinkHabits(link.id) }.show()
             }
         }
-        binding.relationshipRows.addView(button)
+        binding.relationshipRows.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
     }
     binding.relationshipCard.isVisible = links.isNotEmpty() || choices.isNotEmpty()
     binding.addRelationship.isVisible = choices.isNotEmpty()
@@ -263,7 +396,9 @@ internal fun MainActivity.calendarScreen(): ScreenRenderer {
                 text = weekday.getDisplayName(TextStyle.NARROW_STANDALONE, Locale.getDefault())
                 contentDescription = weekday.getDisplayName(TextStyle.FULL, Locale.getDefault())
                 gravity = Gravity.CENTER
-                setTextColor(getColor(R.color.app_muted))
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(getColor(R.color.app_subtle))
             }
             days.addView(header, LinearLayout.LayoutParams(0, header.dp(28), 1f))
         }
@@ -274,12 +409,14 @@ internal fun MainActivity.calendarScreen(): ScreenRenderer {
                     model.calendarDate = it
                     draw()
                 }
-                val height = maxOf(cell.dp(48), (cell.dp(35) * resources.configuration.fontScale).roundToInt())
+                val height = maxOf(cell.dp(48), (cell.dp(38) * resources.configuration.fontScale).roundToInt())
                 row.addView(cell, LinearLayout.LayoutParams(0, height, 1f).apply {
-                    setMargins(cell.dp(1), cell.dp(1), cell.dp(1), cell.dp(1))
+                    setMargins(cell.dp(2), cell.dp(2), cell.dp(2), cell.dp(2))
                 })
             }
         }
+        binding.calendarHeatmap.bind(state)
+
         val progress = state.day(selected)
         binding.calendarDate.text = selected.display(FormatStyle.FULL)
         binding.calendarSummary.text = calendarSummary(progress, selected > state.today)
@@ -293,8 +430,13 @@ internal fun MainActivity.calendarScreen(): ScreenRenderer {
                 else -> R.string.scheduled_status
             }
             val habit = occurrence.habit
-            val row = HabitRow(habit, getString(R.string.meta_pair, habit.categoryLabel(), getString(status)),
-                if (selected == state.today) done else null)
+            val schedule = state.schedule(habit.id, selected)
+            val row = HabitRow(
+                habit = habit,
+                subtitle = getString(R.string.meta_pair, habit.categoryLabel(), getString(status)),
+                done = if (selected == state.today) done else null,
+                points = occurrence.completion?.pointsEarned ?: schedule?.points
+            )
             addHabitRow(binding.calendarRows, row, selected).checkButton.also { it.isEnabled = !busy }
         }
     }
@@ -333,23 +475,35 @@ private fun MainActivity.calendarCell(day: CalendarDay, selected: LocalDate, tod
     val (mark, fill) = when {
         day.completed > 0 && day.completedScheduled == day.scheduled -> "✓" to R.color.calendar_done
         day.completed > 0 -> "◐" to R.color.calendar_partial
+        day.scheduled > 0 && !day.future && day.date < today -> "○" to R.color.calendar_missed
         day.scheduled > 0 -> "○" to R.color.calendar_scheduled
-        else -> "" to R.color.app_surface
+        else -> "" to R.color.app_surface_elevated
     }
     return TextView(this).apply {
         val dayNumber = NumberFormat.getIntegerInstance().format(day.date.dayOfMonth)
         text = if (mark.isEmpty()) dayNumber else getString(R.string.calendar_cell_status, dayNumber, mark)
-        textSize = 14f
+        textSize = 13f
+        fontFeatureSettings = "tnum"
         gravity = Gravity.CENTER
         includeFontPadding = false
-        setTextColor(getColor(R.color.app_text))
+        setTextColor(
+            when {
+                day.date == today -> getColor(R.color.app_primary)
+                day.future -> getColor(R.color.app_subtle)
+                else -> getColor(R.color.app_text)
+            }
+        )
         isFocusable = true
         isSelected = day.date == selected
-        if (day.date == today) setTypeface(typeface, Typeface.BOLD)
+        if (day.date == today || day.date == selected) setTypeface(typeface, Typeface.BOLD)
         val shape = GradientDrawable().apply {
-            cornerRadius = dp(8).toFloat()
+            cornerRadius = dp(12).toFloat()
             setColor(getColor(fill))
-            if (day.date == selected) setStroke(dp(2), getColor(R.color.app_primary))
+            when {
+                day.date == selected -> setStroke(dp(2), getColor(R.color.app_primary))
+                day.date == today -> setStroke(dp(1), getColor(R.color.app_primary_border))
+                else -> setStroke(dp(1), getColor(R.color.app_outline))
+            }
         }
         val ripple = ColorUtils.setAlphaComponent(getColor(R.color.app_primary), 42)
         background = RippleDrawable(ColorStateList.valueOf(ripple), shape, null)
@@ -364,25 +518,81 @@ private fun MainActivity.calendarCell(day: CalendarDay, selected: LocalDate, tod
     }
 }
 
-private data class HabitRow(val habit: LocalHabit, val subtitle: String, val done: Boolean? = null)
+private data class HabitRow(
+    val habit: LocalHabit,
+    val subtitle: String,
+    val done: Boolean? = null,
+    val points: Double? = null,
+    val xpValue: Int = 0,
+    val streak: Int = 0
+)
 
 private fun MainActivity.addHabitRow(parent: LinearLayout, row: HabitRow, date: LocalDate): ItemHabitBinding {
     val item = ItemHabitBinding.inflate(layoutInflater, parent, false)
     parent.addView(item.root)
     item.bindRow(row, model::openHabit)
-    row.done?.let { done -> item.checkButton.setOnClickListener { model.setCompleted(row.habit.id, date, !done) } }
+    row.done?.let { done ->
+        item.checkButton.setOnClickListener {
+            it.performCompletionHaptic()
+            it.animatePop()
+            model.setCompleted(row.habit.id, date, !done)
+        }
+    }
     return item
 }
 
 private fun ItemHabitBinding.bindRow(row: HabitRow, open: (String) -> Unit) {
     val context = root.context
+    val isDone = row.done == true
     habitName.text = context.getString(R.string.habit_row, row.habit.icon, row.habit.name)
+    habitName.alpha = if (isDone) 0.85f else 1f
     habitMeta.text = row.subtitle
     habitDetail.setOnClickListener { open(row.habit.id) }
+
+    habitCard.setCardBackgroundColor(
+        context.getColor(if (isDone) R.color.app_primary_soft else R.color.app_surface)
+    )
+    habitCard.strokeColor = context.getColor(
+        if (isDone) R.color.app_primary_border else R.color.app_outline
+    )
+
+    val barColor = when {
+        isDone -> R.color.app_primary
+        row.habit.priority == "high" -> R.color.app_error
+        row.habit.priority == "low" -> R.color.app_subtle
+        else -> R.color.app_outline_strong
+    }
+    habitAccentBar.background = GradientDrawable().apply {
+        cornerRadius = habitAccentBar.dp(4).toFloat()
+        setColor(context.getColor(barColor))
+    }
+
+    habitBadges.removeAllViews()
+    val numFmt = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }
+    row.points?.let { pts ->
+        val pill = context.makePillBadge(context.getString(R.string.habit_points_chip, numFmt.format(pts)))
+        habitBadges.addView(pill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = habitBadges.dp(6) })
+    }
+    if (row.xpValue > 0) {
+        val xpPill = context.makePillBadge(context.getString(R.string.habit_xp_chip, row.xpValue))
+        habitBadges.addView(xpPill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = habitBadges.dp(6) })
+    }
+    if (row.streak > 0) {
+        val streakPill = context.makePillBadge(
+            label = context.getString(R.string.habit_streak_chip, row.streak),
+            backgroundColor = R.color.app_primary_soft,
+            borderColor = R.color.app_primary_border,
+            textColor = R.color.app_primary,
+            iconRes = R.drawable.ic_flame
+        )
+        habitBadges.addView(streakPill, LinearLayout.LayoutParams(-2, -2))
+    }
+    habitBadges.isVisible = habitBadges.childCount > 0
+
     checkButton.isVisible = row.done != null
-    checkButton.isSelected = row.done == true
-    checkButton.setImageResource(if (row.done == true) R.drawable.ic_core_done else R.drawable.ic_core_pending)
-    checkButton.contentDescription = context.getString(if (row.done == true) R.string.undo_habit else R.string.mark_habit, row.habit.name)
+    checkButton.isSelected = isDone
+    checkButton.setImageResource(if (isDone) R.drawable.ic_core_done else R.drawable.ic_core_pending)
+    checkButton.contentDescription = context.getString(if (isDone) R.string.undo_habit else R.string.mark_habit, row.habit.name)
 }
 
 private class HabitListAdapter(private val open: (String) -> Unit) : ListAdapter<HabitRow, HabitListAdapter.Holder>(Diff) {

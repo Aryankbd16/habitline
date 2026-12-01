@@ -3,6 +3,9 @@ package com.habitline.ui
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
@@ -81,21 +84,68 @@ internal class BackupFiles(private val activity: MainActivity) {
         val preview = store.preview(bytes)
         val labels = listOf(R.string.backup_habits, R.string.backup_completions, R.string.backup_links, R.string.backup_goals,
             R.string.backup_challenges, R.string.backup_xp, R.string.backup_milestones, R.string.backup_deletions)
-        val message = buildString {
-            appendLine(activity.getString(R.string.backup_origin, preview.source, preview.exportedAt))
-            preview.counts.values.zip(labels).forEach { (count, label) ->
-                appendLine(activity.getString(R.string.backup_count, activity.getString(label), count))
-            }
-            appendLine(activity.getString(R.string.backup_summary, preview.additions, preview.matches, preview.conflictCount, preview.removals))
-            appendLine(activity.getString(R.string.backup_exclusions))
-            if (preview.protectedRemovals > 0) appendLine(activity.getString(R.string.backup_protected))
-            if (preview.conflicts.isNotEmpty()) appendLine(preview.conflicts.take(8).joinToString(", "))
-            preview.blocked.forEach { appendLine(it) }
-            preview.mergeIssue?.let { appendLine(activity.getString(R.string.backup_merge_issue, it)) }
+
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = activity.dpPx(18)
+            setPadding(pad, activity.dpPx(10), pad, activity.dpPx(6))
         }
+
+        val (originCard, originInner) = activity.makeCard(elevated = true, radiusDp = 14, paddingDp = 12)
+        originInner.addView(TextView(activity).apply {
+            text = activity.getString(R.string.backup_origin, preview.source, preview.exportedAt)
+            setTextAppearance(R.style.Habitline_Body)
+        })
+        container.addView(originCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dpPx(10) })
+
+        val countPairs = preview.counts.values.zip(labels).chunked(2)
+        for (pair in countPairs) {
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((index, entry) in pair.withIndex()) {
+                val tile = activity.makeStatTile(activity.getString(entry.second), entry.first.toString())
+                row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index == 0) marginEnd = activity.dpPx(6)
+                })
+            }
+            container.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dpPx(6) })
+        }
+
+        val (summaryCard, summaryInner) = activity.makeCard(elevated = true, radiusDp = 14, paddingDp = 12)
+        summaryInner.addView(TextView(activity).apply {
+            text = activity.getString(R.string.backup_summary, preview.additions, preview.matches, preview.conflictCount, preview.removals)
+            setTextAppearance(R.style.Habitline_Body)
+            fontFeatureSettings = "tnum"
+        })
+        summaryInner.addView(TextView(activity).apply {
+            text = activity.getString(R.string.backup_exclusions)
+            setTextAppearance(R.style.Habitline_Caption)
+            setPadding(0, activity.dpPx(6), 0, 0)
+        })
+        container.addView(summaryCard, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = activity.dpPx(4)
+            bottomMargin = activity.dpPx(8)
+        })
+
+        val warnings = buildList {
+            if (preview.protectedRemovals > 0) add(activity.getString(R.string.backup_protected))
+            if (preview.conflicts.isNotEmpty()) add(preview.conflicts.take(8).joinToString(", "))
+            addAll(preview.blocked)
+            preview.mergeIssue?.let { add(activity.getString(R.string.backup_merge_issue, it)) }
+        }
+        if (warnings.isNotEmpty()) {
+            val (warnCard, warnInner) = activity.makeCard(accent = true, radiusDp = 14, paddingDp = 12)
+            warnInner.addView(TextView(activity).apply {
+                text = warnings.joinToString("\n\n")
+                setTextAppearance(R.style.Habitline_Caption)
+                setTextColor(activity.getColor(R.color.app_text))
+            })
+            container.addView(warnCard, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        val scroll = ScrollView(activity).apply { addView(container) }
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.backup_preview)
-            .setMessage(message)
+            .setView(scroll)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.backup_merge) { _, _ -> apply(bytes, preview, false) }
             .setNeutralButton(R.string.backup_replace) { _, _ ->

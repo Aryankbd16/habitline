@@ -1,79 +1,144 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.core.widget.NestedScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipToPadding="false"
     android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingTop="12dp"
-        android:paddingBottom="24dp">
+        android:paddingHorizontal="16dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="28dp">
 
-        <TextView
-            android:id="@+id/reminder_habit"
-            style="@style/Habitline.Section"
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Habitline.Card"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-
-        <com.google.android.material.switchmaterial.SwitchMaterial
-            android:id="@+id/reminder_enabled"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:text="@string/reminder_enabled" />
-
-        <LinearLayout
-            android:id="@+id/reminder_options"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/reminder_time"
-                style="@style/Habitline.Button.Outlined"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp" />
-
-            <TextView
-                style="@style/Habitline.Body"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/reminder_schedule_hint" />
+            android:layout_height="wrap_content">
 
             <LinearLayout
-                android:id="@+id/reminder_days"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
-        </LinearLayout>
+                android:orientation="vertical"
+                android:padding="18dp">
 
-        <TextView
-            android:id="@+id/reminder_permission_message"
-            style="@style/Habitline.Body"
+                <TextView
+                    style="@style/Habitline.Label"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/reminder_card_habit" />
+
+                <TextView
+                    android:id="@+id/reminder_habit"
+                    style="@style/Habitline.Section"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/reminder_enabled"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:minHeight="48dp"
+                    android:text="@string/reminder_enabled"
+                    android:textColor="@color/app_text"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/reminder_options"
+            style="@style/Habitline.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/reminder_notifications_paused"
-            android:visibility="gone" />
+            android:layout_marginTop="12dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/reminder_permission"
-            style="@style/Habitline.Button.Outlined"
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    style="@style/Habitline.Section"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/reminder_card_schedule" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/reminder_time"
+                    style="@style/Habitline.Button.Outlined"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    app:icon="@drawable/ic_reminder"
+                    app:iconSize="16dp" />
+
+                <TextView
+                    style="@style/Habitline.Caption"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/reminder_schedule_hint" />
+
+                <LinearLayout
+                    android:id="@+id/reminder_days"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/reminder_permission_card"
+            style="@style/Habitline.Card.Accent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:text="@string/reminder_notification_access"
-            android:visibility="gone" />
+            android:layout_marginTop="12dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:id="@+id/reminder_permission_message"
+                    style="@style/Habitline.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/reminder_notifications_paused"
+                    android:visibility="gone" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/reminder_permission"
+                    style="@style/Habitline.Button"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/reminder_notification_access"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <TextView
             android:id="@+id/reminder_error"
             style="@style/Habitline.Body"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
             android:accessibilityLiveRegion="polite"
+            android:background="@drawable/bg_status_error"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="10dp"
             android:text="@string/reminder_days_required"
             android:textColor="@color/app_error"
             android:visibility="gone" />
@@ -81,9 +146,9 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/save_reminder"
             style="@style/Habitline.Button"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="48dp"
+            android:layout_marginTop="16dp"
             android:text="@string/save" />
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

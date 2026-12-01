@@ -18,6 +18,8 @@ import com.habitline.data.HabitInput
 import com.habitline.data.LocalSettings
 import com.habitline.data.ThemeChoice
 import com.habitline.data.TrackerSnapshot
+import com.habitline.data.levelFor
+import com.habitline.data.xp
 import com.habitline.databinding.ScreenEditorBinding
 import com.habitline.databinding.ScreenProfileBinding
 import java.text.DecimalFormatSymbols
@@ -48,6 +50,41 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
     binding.inputDescription.setText(initial.getString("description"))
     binding.inputCategory.setText(initial.getString("category"), false)
     binding.inputIcon.setText(initial.getString("icon"))
+    val quickEmojis = listOf("⭐", "📚", "💪", "🧘", "💧", "🏃", "💻", "🎯", "🎨", "🛌", "🍎", "✍️", "🧠", "🔥", "🌱", "💰")
+    val emojiButtons = mutableListOf<Pair<String, com.google.android.material.button.MaterialButton>>()
+    fun updateEmojiSelection(currentIcon: String) {
+        for ((emoji, btn) in emojiButtons) {
+            val selected = currentIcon == emoji
+            btn.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                getColor(if (selected) R.color.app_primary_soft else R.color.app_surface_elevated)
+            )
+            btn.strokeColor = android.content.res.ColorStateList.valueOf(
+                getColor(if (selected) R.color.app_primary else R.color.app_outline)
+            )
+        }
+    }
+    for (emoji in quickEmojis) {
+        val btn = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = emoji
+            textSize = 18f
+            setPadding(0, 0, 0, 0)
+            insetTop = 0
+            insetBottom = 0
+            minWidth = dp(48)
+            minHeight = dp(48)
+            cornerRadius = dp(12)
+            strokeWidth = dp(1)
+            setOnClickListener {
+                binding.inputIcon.setText(emoji)
+                updateEmojiSelection(emoji)
+            }
+        }
+        emojiButtons.add(emoji to btn)
+        binding.iconPickerRow.addView(btn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) })
+    }
+    updateEmojiSelection(initial.getString("icon").orEmpty())
     binding.inputXp.setText(initial.getString("xp") ?: "10")
     binding.inputPoints.setText(initial.getString("points").orEmpty().replace('.', separator))
     binding.inputPriority.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, HabitInput.priorities.map { priorityLabel(it) })
@@ -62,6 +99,7 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
         field.doAfterTextChanged { value ->
             binding.editorError.isVisible = false
             model.changeDraft { putString(key, value.toString()) }
+            if (key == "icon") updateEmojiSelection(value.toString())
         }
     }
     binding.inputPriority.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -164,6 +202,7 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
         binding.saveHabit.isEnabled = !busy
         fields.values.forEach { it.isEnabled = !busy }
         listOf(binding.categoryChoices, binding.inputPriority, binding.daily, binding.weekdays, binding.startDate).forEach { it.isEnabled = !busy }
+        emojiButtons.forEach { it.second.isEnabled = !busy }
         dayIds.forEach { binding.root.findViewById<View>(it).isEnabled = !busy }
     }
 }
@@ -181,7 +220,21 @@ internal fun MainActivity.profileScreen(): ScreenRenderer {
     binding.localPairing.setOnClickListener {
         startActivity(android.content.Intent(this, com.habitline.pairing.PairingActivity::class.java))
     }
+    val notifications = com.habitline.nativework.ReminderNotifications(this)
+    fun updateNotificationCard() {
+        val enabled = notifications.available()
+        binding.profileNotificationStatus.setText(
+            if (enabled) R.string.profile_notifications_enabled else R.string.profile_notifications_disabled
+        )
+        binding.profileNotificationStatus.setTextColor(
+            getColor(if (enabled) R.color.app_success else R.color.app_warning)
+        )
+    }
+    updateNotificationCard()
+    binding.profileNotificationSettings.setOnClickListener { enableReminderNotifications() }
+
     var displayed: LocalSettings? = null
+    var lastSnapshot: TrackerSnapshot? = null
     var bindingValues = false
     fun saveDraft() {
         if (bindingValues) return
@@ -199,6 +252,23 @@ internal fun MainActivity.profileScreen(): ScreenRenderer {
         model.saveSettings(settings, getString(R.string.profile_saved))
     }
     return { snapshot, _, busy ->
+        updateNotificationCard()
+        if (lastSnapshot != snapshot) {
+            lastSnapshot = snapshot
+            val name = snapshot.settings.name.trim()
+            binding.profileHeroName.text = name.ifBlank { getString(R.string.profile_hero_default_name) }
+            binding.profileAvatar.text = name.firstOrNull()?.uppercase() ?: "H"
+            val prof = snapshot.settings.profession.trim()
+            binding.profileHeroProfession.text = prof
+            binding.profileHeroProfession.isVisible = prof.isNotBlank()
+            val level = levelFor(snapshot.progress.xp())
+            val numFmt = java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 0 }
+            binding.profileHeroLevel.text = getString(R.string.dashboard_xp_level, level.level, numFmt.format(level.xp))
+            binding.profileStatHabits.text = snapshot.habits.size.toString()
+            binding.profileStatCompletions.text = snapshot.completions.count { it.day <= snapshot.today.toString() }.toString()
+            val bestStreak = snapshot.habits.maxOfOrNull { snapshot.streak(it.id) } ?: 0
+            binding.profileStatStreak.text = "${bestStreak}d"
+        }
         if (displayed != snapshot.settings) {
             displayed = snapshot.settings
             val draft = model.profileDraft

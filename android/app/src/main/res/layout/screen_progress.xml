@@ -9,13 +9,27 @@
         android:id="@+id/progress_tabs"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        app:tabMode="scrollable" />
+        android:background="@color/app_surface"
+        app:tabIndicatorColor="@color/app_primary"
+        app:tabIndicatorFullWidth="false"
+        app:tabIndicatorHeight="3dp"
+        app:tabMode="scrollable"
+        app:tabRippleColor="@color/app_primary_soft"
+        app:tabSelectedTextColor="@color/app_primary"
+        app:tabTextAppearance="@style/Habitline.TabText"
+        app:tabTextColor="@color/app_muted" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/app_outline" />
 
     <androidx.core.widget.NestedScrollView
         android:id="@+id/progress_scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:clipToPadding="false"
         android:fillViewport="true">
 
         <LinearLayout
@@ -23,8 +37,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingHorizontal="20dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="24dp" />
+            android:paddingHorizontal="16dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="28dp" />
     </androidx.core.widget.NestedScrollView>
 </LinearLayout>

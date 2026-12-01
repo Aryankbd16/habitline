@@ -5,14 +5,15 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_background"
     android:orientation="vertical"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="6dp">
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="10dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingBottom="4dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -24,16 +25,18 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/app_name"
-                android:textColor="#F5F4F2"
-                android:textSize="14sp"
+                android:textColor="#F8FAFC"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_progress"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="#E8A43F"
-                android:textSize="12sp" />
+                android:fontFeatureSettings="tnum"
+                android:textColor="#F0B454"
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <ImageButton
@@ -49,8 +52,9 @@
         android:id="@+id/widget_empty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:paddingVertical="6dp"
         android:text="@string/widget_empty_today"
-        android:textColor="#F5F4F2"
+        android:textColor="#94A3B8"
         android:textSize="13sp" />
 
     <LinearLayout
@@ -69,8 +73,9 @@
             android:ellipsize="end"
             android:gravity="center_vertical"
             android:maxLines="1"
-            android:textColor="#F5F4F2"
-            android:textSize="13sp" />
+            android:textColor="#F8FAFC"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/widget_check_1"
@@ -97,8 +102,9 @@
             android:ellipsize="end"
             android:gravity="center_vertical"
             android:maxLines="1"
-            android:textColor="#F5F4F2"
-            android:textSize="13sp" />
+            android:textColor="#F8FAFC"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/widget_check_2"
@@ -125,8 +131,9 @@
             android:ellipsize="end"
             android:gravity="center_vertical"
             android:maxLines="1"
-            android:textColor="#F5F4F2"
-            android:textSize="13sp" />
+            android:textColor="#F8FAFC"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/widget_check_3"

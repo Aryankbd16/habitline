@@ -29,8 +29,10 @@ internal fun MainActivity.reminderScreen(): ScreenRenderer {
     fun settingsDraft() = requireNotNull(model.reminderDraft)
     fun time() = LocalTime.parse(requireNotNull(settingsDraft().getString("time")))
     fun updatePermission() {
-        binding.reminderPermission.isVisible = binding.reminderEnabled.isChecked && !notifications.available()
-        binding.reminderPermissionMessage.isVisible = binding.reminderPermission.isVisible
+        val missing = binding.reminderEnabled.isChecked && !notifications.available()
+        binding.reminderPermissionCard.isVisible = missing
+        binding.reminderPermission.isVisible = missing
+        binding.reminderPermissionMessage.isVisible = missing
     }
     refreshReminderPermission = ::updatePermission
     binding.root.doOnDetach { refreshReminderPermission = null }

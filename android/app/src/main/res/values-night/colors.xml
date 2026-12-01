@@ -1,15 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="app_background">#161411</color>
-    <color name="app_surface">#211D18</color>
-    <color name="app_text">#F9F2E6</color>
-    <color name="app_muted">#C9BEB0</color>
-    <color name="app_outline">#41382E</color>
-    <color name="app_primary">#FAC575</color>
-    <color name="app_on_primary">#321D03</color>
-    <color name="app_error">#FFB3AD</color>
-    <color name="calendar_done">#304835</color>
-    <color name="calendar_partial">#5C431E</color>
-    <color name="calendar_scheduled">#393228</color>
+    <!-- Dark Theme Surfaces (matches web :root obsidian ink) -->
+    <color name="app_background">#0A0D14</color>
+    <color name="app_surface">#121620</color>
+    <color name="app_surface_elevated">#1A202D</color>
+    <color name="app_surface_hover">#222A3B</color>
+
+    <!-- Dark Theme Typography -->
+    <color name="app_text">#F8FAFC</color>
+    <color name="app_muted">#94A3B8</color>
+    <color name="app_subtle">#64748B</color>
+
+    <!-- Borders & Dividers -->
+    <color name="app_outline">#232B3B</color>
+    <color name="app_outline_strong">#334155</color>
+
+    <!-- Primary Accent (warm Habitline amber-gold) -->
+    <color name="app_primary">#F0B454</color>
+    <color name="app_on_primary">#070A10</color>
+    <color name="app_primary_soft">#26E8A43F</color>
+    <color name="app_primary_border">#5CE8A43F</color>
+
+    <!-- Semantic Status Tokens -->
+    <color name="app_success">#2DD4BF</color>
+    <color name="app_success_soft">#2414B8A6</color>
+    <color name="app_warning">#FBBF24</color>
+    <color name="app_warning_soft">#24F59E0B</color>
+    <color name="app_error">#FB7185</color>
+    <color name="app_error_soft">#24F43F5E</color>
+
+    <!-- Calendar & Heatmap Tokens -->
+    <color name="calendar_done">#1B3B36</color>
+    <color name="calendar_partial">#3D2E18</color>
+    <color name="calendar_scheduled">#1A202D</color>
+    <color name="calendar_missed">#3B1B24</color>
+
+    <!-- Chart Tokens -->
+    <color name="chart_bar">#F0B454</color>
+    <color name="chart_focus">#94A3B8</color>
+    <color name="chart_grid">#232B3B</color>
+
+    <!-- System Bars -->
     <bool name="light_system_bars">false</bool>
 </resources>

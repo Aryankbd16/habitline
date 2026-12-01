@@ -1,19 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ink_500">#151313</color>
-    <color name="ink_50">#F5F4F2</color>
-    <color name="ink_50_60">#99F5F4F2</color>
+    <!-- Brand & Legacy Tokens -->
+    <color name="ink_500">#0A0D14</color>
+    <color name="ink_50">#F8FAFC</color>
+    <color name="ink_50_60">#99F8FAFC</color>
     <color name="accent_amber">#E8A43F</color>
-    <color name="app_background">#F7F4EE</color>
-    <color name="app_surface">#FFFCF6</color>
-    <color name="app_text">#252119</color>
-    <color name="app_muted">#635C50</color>
-    <color name="app_outline">#DED6C7</color>
-    <color name="app_primary">#805014</color>
+
+    <!-- Light Theme Surfaces (matches web html.light) -->
+    <color name="app_background">#F6F8FB</color>
+    <color name="app_surface">#FFFFFF</color>
+    <color name="app_surface_elevated">#F1F4F9</color>
+    <color name="app_surface_hover">#E5EBF4</color>
+
+    <!-- Light Theme Typography -->
+    <color name="app_text">#0F172A</color>
+    <color name="app_muted">#475569</color>
+    <color name="app_subtle">#64748B</color>
+
+    <!-- Borders & Dividers -->
+    <color name="app_outline">#E2E8F0</color>
+    <color name="app_outline_strong">#CBD5E1</color>
+
+    <!-- Primary Accent (WCAG AA+ contrast on light surfaces) -->
+    <color name="app_primary">#9A5708</color>
     <color name="app_on_primary">#FFFFFF</color>
-    <color name="app_error">#A52828</color>
-    <color name="calendar_done">#D9E9D9</color>
-    <color name="calendar_partial">#F2DAB0</color>
-    <color name="calendar_scheduled">#EDE7DD</color>
+    <color name="app_primary_soft">#1FE8A43F</color>
+    <color name="app_primary_border">#59E8A43F</color>
+
+    <!-- Semantic Status Tokens -->
+    <color name="app_success">#0D9488</color>
+    <color name="app_success_soft">#1A0D9488</color>
+    <color name="app_warning">#D97706</color>
+    <color name="app_warning_soft">#1AD97706</color>
+    <color name="app_error">#E11D48</color>
+    <color name="app_error_soft">#1AE11D48</color>
+
+    <!-- Calendar & Heatmap Tokens -->
+    <color name="calendar_done">#D1FAE5</color>
+    <color name="calendar_partial">#FDE6C4</color>
+    <color name="calendar_scheduled">#EEF2F6</color>
+    <color name="calendar_missed">#FFE4E6</color>
+
+    <!-- Chart Tokens -->
+    <color name="chart_bar">#D97706</color>
+    <color name="chart_focus">#475569</color>
+    <color name="chart_grid">#E2E8F0</color>
+
+    <!-- System Bars -->
     <bool name="light_system_bars">true</bool>
 </resources>
