@@ -33,17 +33,20 @@ async function waitFor(check, label) {
 }
 
 async function main() {
-  const server = start(process.execPath, ['server/index.cjs'], {
+  const adapterArgs = process.env.HABITLINE_TEST_WIFI_IP ? [] : ['--require', './tests/fixtures/browser-pairing-network.cjs']
+  const server = start(process.execPath, [...adapterArgs, 'server/index.cjs'], {
     env: { ...process.env, PORT: '0', DATA_DIR: work, DATABASE_PATH: join(work, 'browser.db'), NODE_ENV: 'test' },
   })
   const [stdout] = await once(server.stdout, 'data')
   const backend = stdout.toString().match(/http:\/\/localhost:\d+/)[0].replace('localhost', '127.0.0.1')
-  const web = start(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '0'], {
+  const mode = process.argv.includes('--preview') ? ['preview'] : []
+  const web = start(process.execPath, ['node_modules/vite/bin/vite.js', ...mode, '--host', '127.0.0.1', '--port', '0'], {
     cwd: 'web', env: { ...process.env, HABITLINE_API_TARGET: backend },
   })
   let output = ''
   web.stdout.on('data', (chunk) => { output += chunk })
-  const site = await waitFor(() => stripVTControlCharacters(output).match(/https:\/\/127\.0\.0\.1:\d+/)?.[0], 'Vite startup')
+  const loopbackSite = await waitFor(() => stripVTControlCharacters(output).match(/https:\/\/127\.0\.0\.1:\d+/)?.[0], 'Vite startup')
+  const site = loopbackSite.replace('127.0.0.1', 'localhost')
   const edge = process.env.EDGE_EXE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
   start(edge, ['--headless=new', '--ignore-certificate-errors', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + work, 'about:blank'])
   const debugPort = await waitFor(() => readFileSync(join(work, 'DevToolsActivePort'), 'utf8').split('\n')[0], 'Edge startup')
@@ -96,6 +99,11 @@ async function main() {
     await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
     await call('Page.navigate', { url: site })
     await appear('Welcome back')
+    assert.equal(await evaluate("(async () => (await fetch('/api/pairing/interface', { method: 'POST', headers: { 'X-Habitline-Request': '1' } })).status)()"), 401)
+    assert.deepEqual(await evaluate(`(async () => {
+      const response = await fetch('/api/pairing', { headers: { 'X-Forwarded-Host': location.host } })
+      return [response.status, (await response.json()).reason]
+    })()`), [403, 'forwarded_header'])
     assert.deepEqual(await evaluate("(async () => { const r = await fetch('/api/goals'); return [r.status, r.headers.get('content-type').includes('application/json')] })()"), [401, true])
     await click('Create an account')
     await fill('input[autocomplete=name]', 'Browser Tester')
@@ -359,6 +367,42 @@ async function main() {
     await appear('Export portable backup')
     await appear('Local Wi-Fi pairing')
     await appear('Wi-Fi pairing is off.')
+    const pairingStatus = () => evaluate("fetch('/api/pairing').then(r => r.json())")
+    const expectedIp = process.env.HABITLINE_TEST_WIFI_IP || '127.0.0.1'
+    const initial = await pairingStatus()
+    const address = initial.interfaces.find(row => row.ip === expectedIp)
+    assert.ok(address, 'Expected Wi-Fi interface is listed')
+    await fill('label select:has(option[value*="' + expectedIp + '"])', JSON.stringify([address.name, address.ip]))
+    assert.equal(await evaluate(`fetch('/api/pairing/interface', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Habitline-Request': '1' },
+      body: JSON.stringify({name: 'Invalid', ip: '0.0.0.0'}) }).then(r => r.status)`), 400)
+    await click('Enable selected address')
+    await appear('Listening on')
+    const active = await pairingStatus()
+    assert.equal(active.state, 'available')
+    assert.equal(active.selected.ip, expectedIp)
+    assert.ok(active.fingerprint)
+    await click('Enable selected address')
+    await waitFor(() => evaluate("Array.from(document.querySelectorAll('button')).some(b => b.textContent === 'Pair Android device' && !b.disabled)"), 'repeat activation')
+    assert.deepEqual((await pairingStatus()).selected, active.selected)
+    await click('Pair Android device')
+    await appear('Manual pairing code')
+    await waitFor(() => evaluateFn((ip, fingerprint) => {
+      const value = document.querySelector('textarea[readonly]')?.value
+      if (!value?.startsWith('habitline-pair:v1:')) return false
+      const offer = JSON.parse(atob(value.split(':')[2].replace(/-/g, '+').replace(/_/g, '/')))
+      return offer.ip === ip && offer.fingerprint === fingerprint && offer.expires > Date.now()
+        && document.querySelector('img[alt="One-time Wi-Fi pairing QR code"]')?.naturalWidth > 0
+    }, expectedIp, active.fingerprint), 'rendered pairing QR and matching manual offer')
+    await click('Turn off pairing')
+    await appear('Wi-Fi pairing is off.')
+    assert.equal((await pairingStatus()).offers.length, 0)
+    await click('Enable selected address')
+    await appear('Listening on')
+    assert.equal((await pairingStatus()).fingerprint, active.fingerprint)
+    await click('Turn off pairing')
+    await appear('Wi-Fi pairing is off.')
+    console.log('Pairing activation, QR/manual offer and reactivation passed on ' + expectedIp)
     assert.equal(await evaluate(`(async () => {
       const result = await fetch('/api/backup/export')
       if (!result.ok) throw Error('Export status ' + result.status)
@@ -410,7 +454,8 @@ async function main() {
     assert.deepEqual(exceptions, [])
     console.log('Browser workflows passed')
   } catch (error) {
-    console.error(await evaluate('document.body?.innerText').catch(() => 'Page unavailable'))
+    const page = await evaluate('document.body?.innerText').catch(() => 'Page unavailable')
+    console.error(page?.replace(/habitline-pair:v1:[A-Za-z0-9_-]+/g, '[pairing code redacted]'))
     throw error
   } finally {
     socket.close()

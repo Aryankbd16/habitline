@@ -17,6 +17,9 @@ const localBrowserOnly = {
   configurePreviewServer(server) { server.middlewares.use(checkLocalBrowser) },
 }
 
+// Vite's string shorthand rewrites Host, breaking the API's Origin/Host check.
+const apiProxy = { '/api': { target: apiTarget.origin, changeOrigin: false } }
+
 function checkLocalBrowser(req, res, next) {
   const authority = req.headers[':authority']
   const host = req.headers.host || authority
@@ -65,12 +68,10 @@ export default defineConfig({
       }
     })
   ],
-  preview: { host: '127.0.0.1', proxy: { '/api': apiTarget.origin } },
+  preview: { host: '127.0.0.1', proxy: apiProxy },
   server: {
     host: '127.0.0.1',
     https: true,
-    proxy: {
-      '/api': apiTarget.origin,
-    },
+    proxy: apiProxy,
   }
 })

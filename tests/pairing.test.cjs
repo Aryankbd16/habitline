@@ -430,4 +430,36 @@ test('laptop pairing boundaries accept only private IPv4 subnets and same-origin
   assert.equal(browserBoundary({ ...req, socket: { remoteAddress: '192.168.10.23' } }), false)
   assert.equal(browserBoundary({ ...req, headers: { ...req.headers, origin: 'https://example.invalid' } }), false)
   assert.equal(browserBoundary({ ...req, headers: { ...req.headers, 'x-forwarded-host': 'example.invalid' } }), false)
+  for (const [peer, host, scheme] of [
+    ['127.0.0.1', '127.0.0.1:3001', 'http'],
+    ['::1', '[::1]:5173', 'https'],
+    ['::ffff:127.0.0.1', 'localhost:5173', 'https'],
+  ]) {
+    assert.equal(browserBoundary({ method: 'POST', socket: { remoteAddress: peer },
+      headers: { host, origin: scheme + '://' + host, 'sec-fetch-site': 'same-origin' } }), true)
+  }
+  for (const headers of [
+    { host: 'example.invalid', origin: 'https://example.invalid' },
+    { origin: 'https://localhost:3001' }, { origin: 'null' }, { origin: 'https://localhost:5173/path' },
+    { origin: 'https://localhost:5173.example.invalid' }, { origin: undefined },
+    { forwarded: '' }, { forwarded: 'for=127.0.0.1' }, { 'x-forwarded-for': '127.0.0.1' },
+    { 'sec-fetch-site': '' }, { 'sec-fetch-site': 'same-site' }, { 'sec-fetch-site': 'cross-site' },
+  ]) {
+    assert.equal(browserBoundary({ ...req, headers: { ...req.headers, ...headers } }), false, JSON.stringify(headers))
+  }
+  for (const method of ['GET', 'HEAD']) {
+    assert.equal(browserBoundary({ ...req, method, headers: { host: req.headers.host } }), true)
+    assert.equal(browserBoundary({ ...req, method, headers: { ...req.headers, origin: 'null' } }), false)
+  }
+})
+
+test('only the account that selected the interface can enable or disable it', async () => {
+  const f = await fixture()
+  try {
+    const input = { name: selected.name, ip: selected.ip }
+    for (const operation of [() => f.service.enable(other, input), () => f.service.disable(other)]) {
+      await assert.rejects(operation, error => error.pairingCode === 'configuration_owned')
+      assert.equal((await f.service.summary(owner)).state, 'available')
+    }
+  } finally { await f.close() }
 })

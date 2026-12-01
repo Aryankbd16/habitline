@@ -79,20 +79,25 @@ function localAuthority(authority) {
   return typeof authority === 'string' && /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i.test(authority)
 }
 
-function browserBoundary(req) {
-  if (!loopback(req.socket.remoteAddress) || !localAuthority(req.headers.host)) return false
+function browserBoundaryFailure(req) {
+  if (!loopback(req.socket.remoteAddress)) return 'non_loopback'
+  if (!localAuthority(req.headers.host)) return 'invalid_host'
   // Vite preserves the original Host. Forwarded identities never grant access.
-  if (req.headers.forwarded || Object.keys(req.headers).some(name => name.startsWith('x-forwarded-'))) return false
+  if (Object.keys(req.headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-'))) return 'forwarded_header'
   const origin = req.headers.origin
-  if (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site'])) return false
+  if (req.headers['sec-fetch-site'] !== undefined && !['same-origin','none'].includes(req.headers['sec-fetch-site'])) return 'invalid_fetch_site'
   if (origin !== undefined) {
     try {
       const address = new URL(origin)
-      if (!['http:', 'https:'].includes(address.protocol) || address.origin !== origin ||
-          address.host.toLowerCase() !== req.headers.host.toLowerCase()) return false
-    } catch { return false }
-  } else if (!['GET','HEAD'].includes(req.method)) return false
-  return true
+      if (!['http:', 'https:'].includes(address.protocol) || address.origin !== origin) return 'invalid_origin'
+      if (address.host.toLowerCase() !== req.headers.host.toLowerCase()) return 'origin_host_mismatch'
+    } catch { return 'invalid_origin' }
+  } else if (!['GET','HEAD'].includes(req.method)) return 'missing_origin'
+  return null
 }
 
-module.exports = { network, privateIp, sameSubnet, browserBoundary, localAuthority, loopback }
+function browserBoundary(req) {
+  return browserBoundaryFailure(req) === null
+}
+
+module.exports = { network, privateIp, sameSubnet, browserBoundary, browserBoundaryFailure, localAuthority, loopback }

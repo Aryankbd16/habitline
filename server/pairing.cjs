@@ -4,7 +4,7 @@ const path = require('node:path')
 const express = require('express')
 const QR = require('qrcode')
 const { pairingStore } = require('./pairing-store.cjs')
-const { network, browserBoundary } = require('./pairing-network.cjs')
+const { network, browserBoundaryFailure } = require('./pairing-network.cjs')
 const { loadAuthorities, serverCertificate, clientCertificate, fingerprint, token, decode,
   matchesSecret, readCsr, proofValid } = require('./pairing-certificates.cjs')
 const { parseStrictJson } = require('./portable-archive.cjs')
@@ -543,7 +543,8 @@ function installPairing(app, db, dataDir, requireUser, sync) {
   const router = express.Router()
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store')
-    if (!browserBoundary(req)) return res.status(403).json({ error: 'Open Habitline on this laptop to manage pairing.' })
+    const reason = browserBoundaryFailure(req)
+    if (reason) return res.status(403).json({ error: 'Open Habitline on this laptop to manage pairing.', reason })
     next()
   }, requireUser)
   router.use(express.json({ limit: '2kb', inflate: false }))
