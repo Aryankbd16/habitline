@@ -197,10 +197,10 @@ internal fun MainActivity.dashboardScreen(): ScreenRenderer {
                 topRow.addView(pctView)
                 rowInner.addView(topRow)
                 val meter = makeProgressMeter(progress.percent)
-                rowInner.addView(meter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+                rowInner.addView(meter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = meter.dp(8) })
                 rowCard.setOnClickListener { openGoals() }
                 binding.dashboardGoalsRows.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply {
-                    topMargin = dp(10)
+                    topMargin = rowCard.dp(10)
                 })
             }
         }
@@ -358,7 +358,7 @@ private fun MainActivity.showRelationships(binding: ScreenDetailBinding, state: 
                     .setPositiveButton(R.string.remove) { _, _ -> model.unlinkHabits(link.id) }.show()
             }
         }
-        binding.relationshipRows.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        binding.relationshipRows.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = button.dp(6) })
     }
     binding.relationshipCard.isVisible = links.isNotEmpty() || choices.isNotEmpty()
     binding.addRelationship.isVisible = choices.isNotEmpty()

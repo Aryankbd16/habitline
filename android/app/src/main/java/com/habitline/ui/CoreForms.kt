@@ -82,7 +82,7 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
             }
         }
         emojiButtons.add(emoji to btn)
-        binding.iconPickerRow.addView(btn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) })
+        binding.iconPickerRow.addView(btn, LinearLayout.LayoutParams(btn.dp(48), btn.dp(48)).apply { marginEnd = btn.dp(8) })
     }
     updateEmojiSelection(initial.getString("icon").orEmpty())
     binding.inputXp.setText(initial.getString("xp") ?: "10")
