@@ -74,6 +74,7 @@ local.properties
 # Android signing credentials
 *.jks
 *.keystore
+*.p12
 key.properties
 **/key.properties
 

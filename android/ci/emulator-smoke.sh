@@ -54,6 +54,17 @@ if [[ "$actual_api" != "$api" ]]; then
   exit 1
 fi
 adb shell wm dismiss-keyguard
+if [[ -n "${RELEASE_UPDATE_PREVIOUS_CODE:-}" ]]; then
+  installed_code() {
+    adb shell dumpsys package com.habitline | tr -d '\r' | sed -n 's/^ *versionCode=\([0-9]*\) .*/\1/p'
+  }
+  adb install release/previous.apk
+  test "$(installed_code)" = "$RELEASE_UPDATE_PREVIOUS_CODE"
+  adb install -r release/current.apk
+  test "$(installed_code)" = "$RELEASE_UPDATE_CURRENT_CODE"
+  echo "API $api installed com.habitline code $RELEASE_UPDATE_PREVIOUS_CODE and updated in place to $RELEASE_UPDATE_CURRENT_CODE." >> "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
 adb shell wm size 1080x1920
 adb shell wm density 360
 adb shell settings put system screen_off_timeout 1800000

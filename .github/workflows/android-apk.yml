@@ -153,14 +153,25 @@ jobs:
       - name: Build unsigned release candidate
         if: startsWith(github.ref, 'refs/tags/android-v') || inputs.signed_release
         working-directory: android
-        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee release.log
+        env:
+          # Advance to the last distributed release commit before each subsequent release.
+          PREVIOUS_RELEASE_SHA: cbbcadd21a752f2ffe04b1f9fcb9e92b37b9c456
+        run: |
+          previous="$RUNNER_TEMP/previous-release"
+          mkdir "$previous"
+          git archive "$PREVIOUS_RELEASE_SHA" android | tar -x -C "$previous"
+          ./gradlew -p "$previous/android" --no-daemon :app:assembleRelease
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee release.log
+          mkdir -p "$RUNNER_TEMP/candidates"
+          cp "$previous/android/app/build/outputs/apk/release/app-release-unsigned.apk" "$RUNNER_TEMP/candidates/previous.apk"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/candidates/current.apk"
 
       - name: Stage release candidate for signing
         if: startsWith(github.ref, 'refs/tags/android-v') || inputs.signed_release
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: unsigned-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          name: unsigned-candidate-${{ steps.inspect.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidates/*.apk
           if-no-files-found: error
           retention-days: 1
 
@@ -253,44 +264,71 @@ jobs:
 
   sign:
     if: startsWith(github.ref, 'refs/tags/android-v') || inputs.signed_release
-    needs: build
+    needs: [build, web-regressions]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     environment: android-release
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: android/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: unsigned-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          name: unsigned-candidate-${{ needs.build.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: candidate
 
       - name: Prepare signing tools
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0"'
 
       - name: Sign and verify release APK
+        id: signed
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
         run: |
           : "${KEYSTORE_BASE64:?Missing signing keystore}" "${KEY_ALIAS:?Missing key alias}"
           : "${STORE_PASSWORD:?Missing store password}" "${KEY_PASSWORD:?Missing key password}"
-          [[ "$CERT_SHA256" =~ ^[A-Fa-f0-9]{64}$ ]]
+          if [[ ! "$CERT_SHA256" =~ ^[A-Fa-f0-9]{64}$ ]]; then
+            echo 'ANDROID_SIGNING_CERT_SHA256 must contain exactly 64 hexadecimal characters.' >&2
+            exit 1
+          fi
           umask 077
           keystore=$(mktemp "$RUNNER_TEMP/habitline.XXXXXX")
           trap 'rm -f "$keystore"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
           sdk="$ANDROID_HOME/build-tools/34.0.0"
           mkdir -p release
-          apk=release/habitline-release.apk
-          "$sdk/zipalign" -c 4 candidate/app-release-unsigned.apk
-          "$sdk/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" candidate/app-release-unsigned.apk
-          "$sdk/apksigner" verify --verbose --print-certs "$apk" > signature.log
-          grep -Fxi "Signer #1 certificate SHA-256 digest: $CERT_SHA256" signature.log
-          "$sdk/aapt" dump badging "$apk" > manifest.log
-          grep -F "package: name='com.habitline'" manifest.log
-          grep -Fx "sdkVersion:'26'" manifest.log
+          for build in previous current; do
+            input="candidate/$build.apk"
+            apk="release/$build.apk"
+            "$sdk/zipalign" -c 4 "$input"
+            "$sdk/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$input"
+            "$sdk/apksigner" verify --verbose --print-certs "$apk" > signature.log
+            grep -Fx 'Number of signers: 1' signature.log
+            if ! grep -Fxiq "Signer #1 certificate SHA-256 digest: $CERT_SHA256" signature.log; then
+              echo "The $build APK signing certificate does not match ANDROID_SIGNING_CERT_SHA256." >&2
+              exit 1
+            fi
+            if grep -Ei '^Signer #1 certificate DN: .*CN=Android Debug(,|$)' signature.log; then exit 1; fi
+            "$sdk/aapt" dump badging "$apk" > manifest.log
+            grep -Fx "sdkVersion:'26'" manifest.log
+            if grep -q '^application-debuggable' manifest.log; then exit 1; fi
+            code=$(sed -n "s/^package: name='com.habitline' versionCode='\([0-9]*\)'.*/\1/p" manifest.log)
+            [[ "$code" =~ ^[1-9][0-9]*$ ]]
+            if [[ "$build" == previous ]]; then
+              previous_code=$code
+            else
+              (( previous_code >= 7 && code > previous_code ))
+              grep '^package:' manifest.log | grep -F " versionName='$EXPECTED_VERSION'"
+            fi
+          done
+          echo "previous=$previous_code" >> "$GITHUB_OUTPUT"
+          echo "current=$code" >> "$GITHUB_OUTPUT"
           {
             head -n 3 manifest.log
             stat --printf='%s bytes\n' "$apk"
@@ -298,9 +336,15 @@ jobs:
             cat signature.log
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Install previous release and update in place on an isolated API 34 emulator
+        env:
+          RELEASE_UPDATE_PREVIOUS_CODE: ${{ steps.signed.outputs.previous }}
+          RELEASE_UPDATE_CURRENT_CODE: ${{ steps.signed.outputs.current }}
+        run: bash android/ci/emulator-smoke.sh
+
       - name: Upload verified signed APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: habitline-${{ needs.build.outputs.version }}-release-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release/habitline-release.apk
+          name: habitline-${{ needs.build.outputs.version }}-code${{ steps.signed.outputs.current }}-permanent-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/current.apk
           if-no-files-found: error

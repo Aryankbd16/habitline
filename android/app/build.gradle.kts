@@ -12,7 +12,7 @@ android {
         applicationId = "com.habitline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
+        versionCode = 8
         versionName = "1.6-pairing"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
