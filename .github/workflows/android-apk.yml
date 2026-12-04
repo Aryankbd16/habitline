@@ -257,7 +257,10 @@ jobs:
           fi
           [[ -x "$sandbox" && "$(stat -c '%u:%g %a' "$sandbox")" == '0:0 4755' ]]
       - name: Run browser regression
-        run: EDGE_EXE=$(command -v microsoft-edge) node tests/stage2-browser.cjs
+        run: |
+          EDGE_EXE=$(command -v microsoft-edge)
+          "$EDGE_EXE" --version
+          EDGE_EXE="$EDGE_EXE" node tests/stage2-browser.cjs
       - name: Build production web
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
         run: npm --prefix web run build

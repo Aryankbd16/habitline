@@ -6,6 +6,7 @@ const { join } = require('node:path')
 const { once } = require('node:events')
 const { stripVTControlCharacters } = require('node:util')
 const { randomUUID } = require('node:crypto')
+const { setTimeout: delay } = require('node:timers/promises')
 const Database = require('better-sqlite3')
 const { syncStore } = require('../server/sync-store.cjs')
 
@@ -13,11 +14,14 @@ const work = mkdtempSync(join(tmpdir(), 'habitline-browser-'))
 const children = []
 const errors = []
 const start = (exe, args, options = {}) => {
-  const process = spawn(exe, args, { ...options, windowsHide: true })
-  children.push(process)
-  process.on('error', (error) => errors.push(error.message))
-  process.stderr.on('data', (chunk) => errors.push(chunk.toString()))
-  return process
+  const child = spawn(exe, args, { ...options, windowsHide: true })
+  children.push({ child, processGroup: options.detached })
+  child.on('error', (error) => errors.push(error.message))
+  child.stderr.on('data', (chunk) => {
+    errors.push(chunk.toString())
+    if (errors.length > 4) errors.shift()
+  })
+  return child
 }
 
 async function waitFor(check, label) {
@@ -27,9 +31,71 @@ async function waitFor(check, label) {
       const result = await check()
       if (result) return result
     } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    await delay(150)
   } while (Date.now() < deadline)
   throw new Error('Timed out waiting for ' + label)
+}
+
+async function startEdge() {
+  const linux = process.platform === 'linux'
+  const exe = process.env.EDGE_EXE || (linux ? 'microsoft-edge' : 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe')
+  const profile = join(work, 'edge-profile')
+  const args = ['--headless=new', '--ignore-certificate-errors', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--remote-debugging-port=0', '--user-data-dir=' + profile]
+  const env = { ...process.env }
+  if (linux) {
+    args.push('--ozone-platform=headless', '--disable-dev-shm-usage')
+    // Let Chromium disable D-Bus session autolaunch instead of inheriting a desktop session address.
+    delete env.DBUS_SESSION_BUS_ADDRESS
+  }
+  args.push('about:blank')
+  const edge = start(exe, args, { env, detached: linux, stdio: ['ignore', 'pipe', 'pipe'] })
+  let stdout = ''
+  let stderr = ''
+  let spawnError
+  edge.on('error', (error) => { spawnError = error })
+  edge.stdout.on('data', (chunk) => { stdout = (stdout + chunk).slice(-16384) })
+  edge.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-16384) })
+  const fail = (reason) => {
+    let status = 'still running'
+    if (spawnError) status = 'spawn failed'
+    else if (edge.exitCode !== null || edge.signalCode !== null) status = `exit code ${edge.exitCode}, signal ${edge.signalCode}`
+    return new Error([
+      `Edge startup failed: ${reason} (PID ${edge.pid ?? 'unassigned'}, ${status})`,
+      `Command: ${exe} ${args.join(' ')}`,
+      `Edge stdout:\n${stdout.trim() || '(empty)'}`,
+      `Edge stderr:\n${stderr.trim() || '(empty)'}`,
+    ].join('\n'))
+  }
+
+  const deadline = Date.now() + 20000
+  let readiness = 'Edge did not publish a DevTools port'
+  do {
+    if (spawnError) throw fail(spawnError.message)
+    if (edge.exitCode !== null || edge.signalCode !== null) throw fail('process exited before DevTools became ready')
+    let port
+    try {
+      port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim()
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw fail(`could not read DevToolsActivePort: ${error.message}`)
+    }
+    if (!port) port = `${stderr}\n${stdout}`.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\//)?.[1]
+    if (/^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535) {
+      const endpoint = `http://127.0.0.1:${port}/json/list`
+      try {
+        const response = await fetch(endpoint, { signal: AbortSignal.timeout(1000) })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const tabs = await response.json()
+        const page = tabs.find((tab) => tab.type === 'page' && tab.webSocketDebuggerUrl)
+        if (page) return page.webSocketDebuggerUrl
+        readiness = `${endpoint} did not list a debuggable page`
+      } catch (error) {
+        readiness = `${endpoint} was not ready: ${error.cause?.code ?? error.message}`
+      }
+    }
+    await delay(150)
+  } while (Date.now() < deadline)
+  throw fail(`timed out waiting for a debuggable page. ${readiness}`)
 }
 
 async function main() {
@@ -47,11 +113,7 @@ async function main() {
   web.stdout.on('data', (chunk) => { output += chunk })
   const loopbackSite = await waitFor(() => stripVTControlCharacters(output).match(/https:\/\/127\.0\.0\.1:\d+/)?.[0], 'Vite startup')
   const site = loopbackSite.replace('127.0.0.1', 'localhost')
-  const edge = process.env.EDGE_EXE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-  start(edge, ['--headless=new', '--ignore-certificate-errors', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + work, 'about:blank'])
-  const debugPort = await waitFor(() => readFileSync(join(work, 'DevToolsActivePort'), 'utf8').split('\n')[0], 'Edge startup')
-  const tabs = await (await fetch('http://127.0.0.1:' + debugPort + '/json/list')).json()
-  const socket = new WebSocket(tabs.find((tab) => tab.type === 'page').webSocketDebuggerUrl)
+  const socket = new WebSocket(await startEdge())
   let sequence = 0
   const pending = new Map()
   const exceptions = []
@@ -462,14 +524,61 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error, errors.slice(-4).join('\n'))
-  process.exitCode = 1
-}).finally(async () => {
-  for (const child of children.reverse()) {
-    if (child.exitCode !== null || child.signalCode !== null) continue
-    const exited = once(child, 'exit')
-    if (child.kill()) await exited
+async function stopChild({ child, processGroup }) {
+  if (!child.pid) return
+  const running = () => child.exitCode === null && child.signalCode === null
+  const signal = (name) => {
+    if (!processGroup) {
+      if (running()) child.kill(name)
+      return
+    }
+    try {
+      process.kill(-child.pid, name)
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
   }
-  try { rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }) } catch {}
-})
+  const stopped = async () => {
+    for (let attempt = 0; running() && attempt < 30; attempt++) await delay(100)
+    return !running()
+  }
+  signal('SIGTERM')
+  await stopped()
+  // A Linux browser worker can survive the browser process, so signal the whole group.
+  signal('SIGKILL')
+  if (!await stopped()) throw new Error(`Process ${child.pid} did not exit after SIGKILL`)
+}
+
+async function cleanup() {
+  for (const entry of [...children].reverse()) {
+    try {
+      await stopChild(entry)
+    } catch (error) {
+      console.error('Could not stop browser test process:', error)
+      process.exitCode = 1
+    } finally {
+      entry.child.stdout.destroy()
+      entry.child.stderr.destroy()
+    }
+  }
+  try {
+    rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 })
+  } catch (error) {
+    console.error('Could not remove browser test directory:', error)
+    process.exitCode = 1
+  }
+}
+
+let cleaningUp
+const finish = () => cleaningUp ??= cleanup()
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.once(signal, async () => {
+    await finish()
+    process.exit(code)
+  })
+}
+
+main().catch((error) => {
+  console.error(error, errors.join('\n'))
+  process.exitCode = 1
+}).finally(finish)
