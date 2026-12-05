@@ -159,7 +159,7 @@ jobs:
         run: |
           previous="$RUNNER_TEMP/previous-release"
           mkdir "$previous"
-          git archive "$PREVIOUS_RELEASE_SHA" android | tar -x -C "$previous"
+          git -C "$GITHUB_WORKSPACE" archive "$PREVIOUS_RELEASE_SHA" android | tar -x -C "$previous"
           ./gradlew -p "$previous/android" --no-daemon :app:assembleRelease
           ./gradlew --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee release.log
           mkdir -p "$RUNNER_TEMP/candidates"
