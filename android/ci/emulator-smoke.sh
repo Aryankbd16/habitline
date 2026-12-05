@@ -26,12 +26,28 @@ if [[ ! -s "$ANDROID_AVD_HOME/habitline-smoke.ini" ]]; then
 fi
 "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx habitline-smoke
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
+
+stop_log_writer() {
+  local pid=$1 attempt
+  kill "$pid" 2>/dev/null || true
+  # Wait for shutdown output before the workflow hashes and uploads the logs.
+  for ((attempt=0; attempt<30; attempt++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "Process $pid did not stop within 30 seconds; terminating it." >&2
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  wait "$pid" 2>/dev/null || true
+}
+
 "$ANDROID_HOME/emulator/emulator" -avd habitline-smoke -port 5554 \
   -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
   > "android/emulator-boot-$api.log" 2>&1 &
 emulator_pid=$!
 export ANDROID_SERIAL=emulator-5554
-trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+trap 'stop_log_writer "$emulator_pid"' EXIT
 for ((attempt=0; attempt<90; attempt++)); do
   if ! kill -0 "$emulator_pid" 2>/dev/null; then
     cat "android/emulator-boot-$api.log" >&2
@@ -74,10 +90,10 @@ pairing_ports=()
 pairing_args=()
 cleanup() {
   for port in "${pairing_ports[@]}"; do adb reverse --remove "tcp:$port" >/dev/null 2>&1 || true; done
-  if [[ -n "$pairing_pid" ]]; then kill "$pairing_pid" 2>/dev/null || true; fi
+  if [[ -n "$pairing_pid" ]]; then stop_log_writer "$pairing_pid"; fi
   adb logcat -d -b crash > "android/emulator-crash-$api.log" 2>&1 || true
   adb logcat -d -s 'HabitlinePairingTest:I' '*:S' > "android/pairing-android-$api.log" 2>&1 || true
-  kill "$emulator_pid" 2>/dev/null || true
+  stop_log_writer "$emulator_pid"
 }
 trap cleanup EXIT
 
