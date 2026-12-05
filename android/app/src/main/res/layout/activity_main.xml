@@ -21,19 +21,16 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
+            <ImageView
                 android:id="@+id/brand_badge"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:layout_marginStart="20dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="18dp"
                 android:background="@drawable/bg_brand_logo"
-                android:fontFamily="sans-serif"
-                android:gravity="center"
                 android:importantForAccessibility="no"
-                android:text="H"
-                android:textColor="@color/app_on_primary"
-                android:textSize="17sp"
-                android:textStyle="bold" />
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_habitline_mark" />
 
             <com.google.android.material.appbar.MaterialToolbar
                 android:id="@+id/toolbar"

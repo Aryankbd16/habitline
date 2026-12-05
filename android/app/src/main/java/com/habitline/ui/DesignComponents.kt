@@ -149,7 +149,9 @@ internal fun Context.makeStatTile(
     label: String,
     value: String,
     subtitle: String? = null,
-    @DrawableRes iconRes: Int? = null
+    @DrawableRes iconRes: Int? = null,
+    @ColorRes accentColorRes: Int = R.color.app_primary,
+    @ColorRes accentSoftRes: Int = R.color.app_primary_soft
 ): MaterialCardView {
     val (card, inner) = makeCard(elevated = true, radiusDp = 18, paddingDp = 14)
     val header = LinearLayout(this).apply {
@@ -165,12 +167,12 @@ internal fun Context.makeStatTile(
     if (iconRes != null) {
         val badge = ImageView(this).apply {
             setImageResource(iconRes)
-            imageTintList = ColorStateList.valueOf(colorRes(R.color.app_primary))
+            imageTintList = ColorStateList.valueOf(colorRes(accentColorRes))
             val p = dpPx(6)
             setPadding(p, p, p, p)
             background = GradientDrawable().apply {
                 cornerRadius = dpPx(10).toFloat()
-                setColor(colorRes(R.color.app_primary_soft))
+                setColor(colorRes(accentSoftRes))
             }
         }
         header.addView(badge, LinearLayout.LayoutParams(dpPx(28), dpPx(28)))
@@ -180,6 +182,9 @@ internal fun Context.makeStatTile(
     val valueView = TextView(this).apply {
         text = value
         setTextAppearance(R.style.Habitline_Metric)
+        if (accentColorRes != R.color.app_primary) {
+            setTextColor(colorRes(accentColorRes))
+        }
         setPadding(0, dpPx(6), 0, 0)
     }
     inner.addView(valueView)

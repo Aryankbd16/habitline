@@ -241,16 +241,17 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
         stats.addView(headerRow)
 
         // 2-Column KPI Bento Grid
+        data class KpiSpec(val label: String, val value: String, val sub: String, val icon: Int, val color: Int, val soft: Int)
         val kpis = listOf(
-            Triple(string(R.string.analytics_kpi_done), "${totals.completed}/${totals.scheduled}", string(R.string.report_counts, totals.completed, totals.scheduled, totals.missed)),
-            Triple(string(R.string.analytics_kpi_focus), percent(totals.focus), "${number(totals.points)} / ${number(totals.possible)} pts"),
-            Triple(string(R.string.analytics_kpi_streak), "${report.currentStreak}d", "Longest ${report.longestStreak}d"),
-            Triple(string(R.string.analytics_kpi_overall), percent(lifetime.rate), "${lifetime.completed} lifetime · ${number(lifetime.points)} pts")
+            KpiSpec(string(R.string.analytics_kpi_done), "${totals.completed}/${totals.scheduled}", string(R.string.report_counts, totals.completed, totals.scheduled, totals.missed), R.drawable.ic_check_filled, R.color.accent_teal, R.color.accent_teal_soft),
+            KpiSpec(string(R.string.analytics_kpi_focus), percent(totals.focus), "${number(totals.points)} / ${number(totals.possible)} pts", R.drawable.ic_zap, R.color.accent_indigo, R.color.accent_indigo_soft),
+            KpiSpec(string(R.string.analytics_kpi_streak), "${report.currentStreak}d", "Longest ${report.longestStreak}d", R.drawable.ic_flame, R.color.app_primary, R.color.app_primary_soft),
+            KpiSpec(string(R.string.analytics_kpi_overall), percent(lifetime.rate), "${lifetime.completed} lifetime · ${number(lifetime.points)} pts", R.drawable.ic_trophy, R.color.accent_coral, R.color.app_error_soft)
         )
         for (pair in kpis.chunked(2)) {
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             for ((index, kpi) in pair.withIndex()) {
-                val tile = activity.makeStatTile(kpi.first, kpi.second, kpi.third)
+                val tile = activity.makeStatTile(kpi.label, kpi.value, kpi.sub, kpi.icon, kpi.color, kpi.soft)
                 val lp = LinearLayout.LayoutParams(0, -2, 1f).apply {
                     if (index == 0) marginEnd = stats.dp(8)
                 }
@@ -340,7 +341,8 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
                 top.addView(nameTv, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = card.dp(8) })
                 top.addView(pctTv)
                 rowInner.addView(top)
-                rowInner.addView(activity.makeProgressMeter(pct), LinearLayout.LayoutParams(-1, -2).apply { topMargin = card.dp(8) })
+                val meterColor = if (pct >= 80) R.color.accent_teal else if (pct >= 50) R.color.app_primary else R.color.accent_coral
+                rowInner.addView(activity.makeProgressMeter(pct, meterColor), LinearLayout.LayoutParams(-1, -2).apply { topMargin = card.dp(8) })
                 rowCard.setOnClickListener {
                     model.reportHabit = habit.id
                     redraw(resetScroll = true)
@@ -495,7 +497,7 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
             )
         }
         card.line(string(R.string.target_progress_display, row.progress.value, row.progress.target, percent(row.progress.percent.toDouble())))
-        card.meter(row.progress.percent)
+        card.meter(row.progress.percent, if (row.progress.complete) R.color.accent_teal else R.color.app_primary)
         row.progress.reachedOn?.let { card.caption(string(R.string.target_completed_on, it.display())) }
 
         val names = state.habits.filter { it.id in row.links }.joinToString(", ") { "${it.icon} ${label(state, it)}" }
@@ -559,7 +561,7 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
         card.addView(heroTop)
 
         val levelPct = ((level.xp - level.threshold) * 100 / (level.nextLevelAt - level.threshold)).toInt()
-        card.addView(activity.makeProgressMeter(levelPct), LinearLayout.LayoutParams(-1, -2).apply {
+        card.addView(activity.makeProgressMeter(levelPct, R.color.accent_indigo), LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = card.dp(14)
             bottomMargin = card.dp(8)
         })
@@ -758,7 +760,7 @@ private fun LinearLayout.action(label: String, viewId: Int = View.NO_ID, click: 
         this@action.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
-private fun LinearLayout.meter(percent: Int) {
-    val view = context.makeProgressMeter(percent)
+private fun LinearLayout.meter(percent: Int, indicatorColorRes: Int = R.color.app_primary) {
+    val view = context.makeProgressMeter(percent, indicatorColorRes)
     addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 }

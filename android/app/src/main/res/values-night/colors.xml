@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Dark Theme Surfaces (matches web :root obsidian ink) -->
-    <color name="app_background">#0A0D14</color>
-    <color name="app_surface">#121620</color>
-    <color name="app_surface_elevated">#1A202D</color>
-    <color name="app_surface_hover">#222A3B</color>
+    <!-- Dark Theme Surfaces (Obsidian Ink) -->
+    <color name="app_background">#080B12</color>
+    <color name="app_surface">#111622</color>
+    <color name="app_surface_elevated">#192030</color>
+    <color name="app_surface_hover">#232C40</color>
 
     <!-- Dark Theme Typography -->
     <color name="app_text">#F8FAFC</color>
@@ -12,14 +12,27 @@
     <color name="app_subtle">#64748B</color>
 
     <!-- Borders & Dividers -->
-    <color name="app_outline">#232B3B</color>
+    <color name="app_outline">#222B3E</color>
     <color name="app_outline_strong">#334155</color>
 
-    <!-- Primary Accent (warm Habitline amber-gold) -->
-    <color name="app_primary">#F0B454</color>
-    <color name="app_on_primary">#070A10</color>
-    <color name="app_primary_soft">#26E8A43F</color>
-    <color name="app_primary_border">#5CE8A43F</color>
+    <!-- Brand & Signature Multi-Colour Tokens -->
+    <color name="accent_amber">#FBBF24</color>
+    <color name="accent_coral">#FB7185</color>
+    <color name="accent_teal">#2DD4BF</color>
+    <color name="focus_pill_text">#5EEAD4</color>
+    <color name="accent_teal_soft">#242DD4BF</color>
+    <color name="accent_teal_border">#592DD4BF</color>
+    <color name="accent_indigo">#818CF8</color>
+    <color name="accent_indigo_soft">#24818CF8</color>
+    <color name="accent_indigo_border">#59818CF8</color>
+
+    <!-- Primary Accent (Warm Habitline Amber-Gold) -->
+    <color name="app_primary">#F5B749</color>
+    <color name="app_on_primary">#080B12</color>
+    <color name="app_primary_soft">#26F59E0B</color>
+    <color name="app_primary_border">#5CF59E0B</color>
+    <color name="hero_glow_start">#2EF59E0B</color>
+    <color name="hero_glow_mid">#1A818CF8</color>
 
     <!-- Semantic Status Tokens -->
     <color name="app_success">#2DD4BF</color>
@@ -30,15 +43,21 @@
     <color name="app_error_soft">#24F43F5E</color>
 
     <!-- Calendar & Heatmap Tokens -->
-    <color name="calendar_done">#1B3B36</color>
-    <color name="calendar_partial">#3D2E18</color>
-    <color name="calendar_scheduled">#1A202D</color>
-    <color name="calendar_missed">#3B1B24</color>
+    <color name="calendar_done">#133834</color>
+    <color name="calendar_done_text">#5EEAD4</color>
+    <color name="calendar_partial">#3B2B14</color>
+    <color name="calendar_partial_text">#FCD34D</color>
+    <color name="calendar_scheduled">#192030</color>
+    <color name="calendar_missed">#3B1824</color>
+    <color name="calendar_missed_text">#FDA4AF</color>
 
     <!-- Chart Tokens -->
-    <color name="chart_bar">#F0B454</color>
-    <color name="chart_focus">#94A3B8</color>
-    <color name="chart_grid">#232B3B</color>
+    <color name="chart_bar">#FBBF24</color>
+    <color name="chart_bar_end">#F97316</color>
+    <color name="chart_points">#818CF8</color>
+    <color name="chart_points_end">#2DD4BF</color>
+    <color name="chart_focus">#2DD4BF</color>
+    <color name="chart_grid">#222B3E</color>
 
     <!-- System Bars -->
     <bool name="light_system_bars">false</bool>

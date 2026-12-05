@@ -25,7 +25,9 @@ internal class ProgressChart @JvmOverloads constructor(
     private var isPointsMode = false
 
     private val barPrimary = context.getColor(R.color.chart_bar)
-    private val barSoft = ColorUtils.setAlphaComponent(barPrimary, 175)
+    private val barEnd = context.getColor(R.color.chart_bar_end)
+    private val pointsPrimary = context.getColor(R.color.chart_points)
+    private val pointsEnd = context.getColor(R.color.chart_points_end)
     private val bars = Paint(Paint.ANTI_ALIAS_FLAG)
     private val emptyBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = context.getColor(R.color.app_surface_elevated)
@@ -39,9 +41,9 @@ internal class ProgressChart @JvmOverloads constructor(
         textSize = 10f * resources.displayMetrics.scaledDensity
     }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = context.getColor(R.color.app_text)
+        color = context.getColor(R.color.chart_focus)
         style = Paint.Style.STROKE
-        strokeWidth = dp(2).toFloat()
+        strokeWidth = dp(2.2f.toInt()).toFloat()
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         pathEffect = DashPathEffect(floatArrayOf(dp(4).toFloat(), dp(4).toFloat()), 0f)
@@ -51,7 +53,7 @@ internal class ProgressChart @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val dotStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = context.getColor(R.color.app_text)
+        color = context.getColor(R.color.chart_focus)
         style = Paint.Style.STROKE
         strokeWidth = dp(2).toFloat()
     }
@@ -67,14 +69,22 @@ internal class ProgressChart @JvmOverloads constructor(
         values = rows.map { if (points) it.points else it.rate }
         focus = if (points) emptyList() else rows.map { it.focus }
         scale = if (points) rows.maxOfOrNull { it.points }?.coerceAtLeast(1.0) ?: 1.0 else 100.0
+        updateShader(height)
         invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        updateShader(h)
+    }
+
+    private fun updateShader(h: Int) {
+        if (h <= 0) return
+        val topCol = if (isPointsMode) pointsPrimary else barPrimary
+        val botCol = if (isPointsMode) pointsEnd else barEnd
         bars.shader = LinearGradient(
             0f, dp(10).toFloat(), 0f, h.toFloat(),
-            barPrimary, barSoft, Shader.TileMode.CLAMP
+            topCol, botCol, Shader.TileMode.CLAMP
         )
     }
 

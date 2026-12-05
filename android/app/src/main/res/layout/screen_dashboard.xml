@@ -75,11 +75,11 @@
                             android:id="@+id/dashboard_level_pill"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:background="@drawable/bg_pill_elevated"
+                            android:background="@drawable/bg_pill_indigo"
                             android:fontFeatureSettings="tnum"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="4dp"
-                            android:textColor="@color/app_text"
+                            android:textColor="@color/accent_indigo"
                             android:textSize="11sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -108,11 +108,16 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp">
 
-            <LinearLayout
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="18dp">
+                android:background="@drawable/bg_hero_teal_glow">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -131,11 +136,11 @@
                         android:id="@+id/daily_focus_points"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_pill_soft"
+                        android:background="@drawable/bg_pill_teal"
                         android:fontFeatureSettings="tnum"
                         android:paddingHorizontal="10dp"
                         android:paddingVertical="4dp"
-                        android:textColor="@color/app_primary"
+                        android:textColor="@color/focus_pill_text"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -159,7 +164,7 @@
                             android:layout_gravity="center"
                             android:importantForAccessibility="no"
                             android:max="100"
-                            app:indicatorColor="@color/accent_amber"
+                            app:indicatorColor="@color/accent_teal"
                             app:indicatorSize="90dp"
                             app:trackColor="@color/app_outline"
                             app:trackCornerRadius="8dp"
@@ -217,6 +222,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
                                 android:fontFeatureSettings="tnum"
+                                android:textColor="@color/app_primary"
                                 android:text="0d" />
                         </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
@@ -248,6 +254,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
                                 android:fontFeatureSettings="tnum"
+                                android:textColor="@color/accent_teal"
                                 android:text="0/0" />
                         </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
@@ -280,12 +287,13 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
                                 android:fontFeatureSettings="tnum"
-                                android:textColor="@color/app_primary"
+                                android:textColor="@color/accent_indigo"
                                 android:text="0" />
                         </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
                 </LinearLayout>
             </LinearLayout>
+            </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
 
         <!-- Today's Habits Header -->
@@ -322,11 +330,11 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/fabAdd"
-                style="@style/Habitline.Button.Tonal"
+                style="@style/Habitline.Button"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
-                android:paddingHorizontal="14dp"
+                android:paddingHorizontal="16dp"
                 android:text="@string/new_habit_title"
                 app:icon="@drawable/ic_add"
                 app:iconSize="16dp" />

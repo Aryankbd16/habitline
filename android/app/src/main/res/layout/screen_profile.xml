@@ -38,18 +38,25 @@
                     android:orientation="horizontal"
                     android:padding="20dp">
 
-                    <TextView
-                        android:id="@+id/profile_avatar"
-                        android:layout_width="56dp"
-                        android:layout_height="56dp"
+                    <FrameLayout
+                        android:layout_width="64dp"
+                        android:layout_height="64dp"
                         android:layout_marginEnd="16dp"
-                        android:background="@drawable/bg_brand_logo"
-                        android:gravity="center"
-                        android:importantForAccessibility="no"
-                        android:text="H"
-                        android:textColor="@color/app_on_primary"
-                        android:textSize="24sp"
-                        android:textStyle="bold" />
+                        android:background="@drawable/bg_avatar_ring"
+                        android:padding="3dp">
+
+                        <TextView
+                            android:id="@+id/profile_avatar"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_avatar_inner"
+                            android:gravity="center"
+                            android:importantForAccessibility="no"
+                            android:text="H"
+                            android:textColor="@color/brand_gold"
+                            android:textSize="24sp"
+                            android:textStyle="bold" />
+                    </FrameLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -76,11 +83,11 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_pill_soft"
+                            android:background="@drawable/bg_pill_indigo"
                             android:fontFeatureSettings="tnum"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="3dp"
-                            android:textColor="@color/app_primary"
+                            android:textColor="@color/accent_indigo"
                             android:textSize="11sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -121,6 +128,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:textColor="@color/accent_indigo"
                         android:text="0" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -151,6 +159,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:textColor="@color/accent_teal"
                         android:text="0" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -441,11 +450,28 @@
                 android:orientation="vertical"
                 android:padding="18dp">
 
-                <TextView
-                    style="@style/Habitline.Section"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/about_habitline" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="12dp"
+                        android:background="@drawable/bg_brand_logo"
+                        android:importantForAccessibility="no"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_habitline_mark" />
+
+                    <TextView
+                        style="@style/Habitline.Section"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/about_habitline" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/app_version"

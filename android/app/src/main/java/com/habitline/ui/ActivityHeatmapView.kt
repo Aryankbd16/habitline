@@ -31,7 +31,7 @@ internal class ActivityHeatmapView @JvmOverloads constructor(
         strokeWidth = dp(1).toFloat()
         color = context.getColor(R.color.app_outline)
     }
-    private val accent = context.getColor(R.color.accent_amber)
+    private val accent = context.getColor(R.color.accent_teal)
     private val levelPaints = arrayOf(
         emptyPaint,
         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorUtils.setAlphaComponent(accent, 76) },

@@ -196,7 +196,7 @@ internal fun MainActivity.dashboardScreen(): ScreenRenderer {
                 topRow.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 topRow.addView(pctView)
                 rowInner.addView(topRow)
-                val meter = makeProgressMeter(progress.percent)
+                val meter = makeProgressMeter(progress.percent, R.color.accent_teal)
                 rowInner.addView(meter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = meter.dp(8) })
                 rowCard.setOnClickListener { openGoals() }
                 binding.dashboardGoalsRows.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply {
@@ -472,12 +472,12 @@ private fun MainActivity.calendarSummary(progress: DayProgress, future: Boolean)
 private fun MainActivity.cellsRow(grid: LinearLayout) = LinearLayout(this).also { grid.addView(it) }
 
 private fun MainActivity.calendarCell(day: CalendarDay, selected: LocalDate, today: LocalDate, select: (LocalDate) -> Unit): View {
-    val (mark, fill) = when {
-        day.completed > 0 && day.completedScheduled == day.scheduled -> "✓" to R.color.calendar_done
-        day.completed > 0 -> "◐" to R.color.calendar_partial
-        day.scheduled > 0 && !day.future && day.date < today -> "○" to R.color.calendar_missed
-        day.scheduled > 0 -> "○" to R.color.calendar_scheduled
-        else -> "" to R.color.app_surface_elevated
+    val (mark, fill, statusTextColor) = when {
+        day.completed > 0 && day.completedScheduled == day.scheduled -> Triple("✓", R.color.calendar_done, R.color.calendar_done_text)
+        day.completed > 0 -> Triple("◐", R.color.calendar_partial, R.color.calendar_partial_text)
+        day.scheduled > 0 && !day.future && day.date < today -> Triple("○", R.color.calendar_missed, R.color.calendar_missed_text)
+        day.scheduled > 0 -> Triple("○", R.color.calendar_scheduled, R.color.app_text)
+        else -> Triple("", R.color.app_surface_elevated, R.color.app_muted)
     }
     return TextView(this).apply {
         val dayNumber = NumberFormat.getIntegerInstance().format(day.date.dayOfMonth)
@@ -489,8 +489,8 @@ private fun MainActivity.calendarCell(day: CalendarDay, selected: LocalDate, tod
         setTextColor(
             when {
                 day.date == today -> getColor(R.color.app_primary)
-                day.future -> getColor(R.color.app_subtle)
-                else -> getColor(R.color.app_text)
+                day.future && day.scheduled > 0 -> getColor(R.color.app_subtle)
+                else -> getColor(statusTextColor)
             }
         )
         isFocusable = true
@@ -550,17 +550,17 @@ private fun ItemHabitBinding.bindRow(row: HabitRow, open: (String) -> Unit) {
     habitDetail.setOnClickListener { open(row.habit.id) }
 
     habitCard.setCardBackgroundColor(
-        context.getColor(if (isDone) R.color.app_primary_soft else R.color.app_surface)
+        context.getColor(if (isDone) R.color.app_success_soft else R.color.app_surface)
     )
     habitCard.strokeColor = context.getColor(
-        if (isDone) R.color.app_primary_border else R.color.app_outline
+        if (isDone) R.color.accent_teal_border else R.color.app_outline
     )
 
     val barColor = when {
-        isDone -> R.color.app_primary
+        isDone -> R.color.accent_teal
         row.habit.priority == "high" -> R.color.app_error
-        row.habit.priority == "low" -> R.color.app_subtle
-        else -> R.color.app_outline_strong
+        row.habit.priority == "low" -> R.color.accent_indigo
+        else -> R.color.app_primary
     }
     habitAccentBar.background = GradientDrawable().apply {
         cornerRadius = habitAccentBar.dp(4).toFloat()
@@ -574,7 +574,12 @@ private fun ItemHabitBinding.bindRow(row: HabitRow, open: (String) -> Unit) {
         habitBadges.addView(pill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = habitBadges.dp(6) })
     }
     if (row.xpValue > 0) {
-        val xpPill = context.makePillBadge(context.getString(R.string.habit_xp_chip, row.xpValue))
+        val xpPill = context.makePillBadge(
+            label = context.getString(R.string.habit_xp_chip, row.xpValue),
+            backgroundColor = R.color.accent_indigo_soft,
+            borderColor = R.color.accent_indigo_border,
+            textColor = R.color.accent_indigo
+        )
         habitBadges.addView(xpPill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = habitBadges.dp(6) })
     }
     if (row.streak > 0) {
