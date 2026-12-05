@@ -9,6 +9,7 @@ const { randomUUID } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 const Database = require('better-sqlite3')
 const { syncStore } = require('../server/sync-store.cjs')
+const { describeBrowserOutput, describeCommand, linuxEdgeSnapshot } = require('./fixtures/edge-startup-diagnostics.cjs')
 
 const work = mkdtempSync(join(tmpdir(), 'habitline-browser-'))
 const children = []
@@ -60,24 +61,34 @@ async function startEdge() {
     let status = 'still running'
     if (spawnError) status = 'spawn failed'
     else if (edge.exitCode !== null || edge.signalCode !== null) status = `exit code ${edge.exitCode}, signal ${edge.signalCode}`
-    return new Error([
+    const details = [
       `Edge startup failed: ${reason} (PID ${edge.pid ?? 'unassigned'}, ${status})`,
-      `Command: ${exe} ${args.join(' ')}`,
-      `Edge stdout:\n${stdout.trim() || '(empty)'}`,
-      `Edge stderr:\n${stderr.trim() || '(empty)'}`,
-    ].join('\n'))
+      `Command: ${linux ? describeCommand([exe, ...args], args, profile) : exe + ' ' + args.join(' ')}`,
+      `Edge stdout:\n${linux ? describeBrowserOutput(stdout) : stdout.trim() || '(empty)'}`,
+      `Edge stderr:\n${linux ? describeBrowserOutput(stderr) : stderr.trim() || '(empty)'}`,
+    ]
+    if (linux) {
+      try {
+        details.push(linuxEdgeSnapshot(edge, profile, args, env, process.env))
+      } catch {
+        details.push('Linux Edge startup snapshot unavailable')
+      }
+    }
+    const error = new Error(details.join('\n'))
+    error.linuxEdgeStartup = linux
+    return error
   }
 
   const deadline = Date.now() + 20000
   let readiness = 'Edge did not publish a DevTools port'
   do {
-    if (spawnError) throw fail(spawnError.message)
+    if (spawnError) throw fail(linux ? `could not spawn Edge (${spawnError.code || spawnError.name})` : spawnError.message)
     if (edge.exitCode !== null || edge.signalCode !== null) throw fail('process exited before DevTools became ready')
     let port
     try {
       port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim()
     } catch (error) {
-      if (error.code !== 'ENOENT') throw fail(`could not read DevToolsActivePort: ${error.message}`)
+      if (error.code !== 'ENOENT') throw fail(`could not read DevToolsActivePort: ${linux ? error.code || error.name : error.message}`)
     }
     if (!port) port = `${stderr}\n${stdout}`.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\//)?.[1]
     if (/^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535) {
@@ -90,7 +101,8 @@ async function startEdge() {
         if (page) return page.webSocketDebuggerUrl
         readiness = `${endpoint} did not list a debuggable page`
       } catch (error) {
-        readiness = `${endpoint} was not ready: ${error.cause?.code ?? error.message}`
+        const detail = linux && !/^HTTP \d{3}$/.test(error.message) ? error.name : error.message
+        readiness = `${endpoint} was not ready: ${error.cause?.code ?? detail}`
       }
     }
     await delay(150)
@@ -579,6 +591,6 @@ for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
 }
 
 main().catch((error) => {
-  console.error(error, errors.join('\n'))
+  console.error(error, error.linuxEdgeStartup ? '' : errors.join('\n'))
   process.exitCode = 1
 }).finally(finish)
