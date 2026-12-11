@@ -116,7 +116,39 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Build and verify the separately signed Habitline Preview APK
+        id: preview
+        if: github.ref == 'refs/heads/habitline_checkpointBranch' && !inputs.signed_release
+        working-directory: android
+        env:
+          EXPECTED_VERSION: ${{ steps.inspect.outputs.version }}
+        run: |
+          ./gradlew --no-daemon --stacktrace :app:assemblePreview :app:testPreviewUnitTest 2>&1 | tee preview-build.log
+          apk="app/build/outputs/apk/preview/app-preview.apk"
+          sdk="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" | tee preview-signature.log
+          grep -Fx 'Number of signers: 1' preview-signature.log
+          grep -E '^Signer #1 certificate DN: .*CN=Android Debug(,|$)' preview-signature.log
+          "$sdk/aapt" dump badging "$apk" | tee preview-manifest.log
+          code=$(sed -n "s/^package: name='com.habitline' versionCode='\([0-9][0-9]*\)'.*/\1/p" debug-manifest.log)
+          [[ -n "$code" ]]
+          grep -F "package: name='com.habitline.preview' versionCode='$code' versionName='$EXPECTED_VERSION-preview'" preview-manifest.log
+          grep -Fx "application-label:'Habitline Preview'" preview-manifest.log
+          grep -E '^application-icon-[0-9]+:' preview-manifest.log
+          grep -F "launchable-activity: name='com.habitline.ui.MainActivity'" preview-manifest.log
+          if grep -Fq "uses-permission: name='android.permission.INTERNET'" preview-manifest.log; then
+            echo 'Preview unexpectedly requests network access.' >&2
+            exit 1
+          fi
+          "$sdk/aapt" dump xmltree "$apk" AndroidManifest.xml > preview-manifest-tree.log
+          grep -E 'android:allowBackup.*=\(type 0x12\)0x0$' preview-manifest-tree.log
+          awk -F'"' '/android:authorities/ { count++; if ($2 !~ /^com[.]habitline[.]preview[.]/) exit 1 } END { if (!count) exit 1 }' preview-manifest-tree.log
+          echo "apk=android/$apk" >> "$GITHUB_OUTPUT"
+
       - name: Test offline upgrades, Room, and Keystore pairing on API 34
+        if: ${{ !cancelled() && steps.debug_artifact.outcome == 'success' }}
+        env:
+          HABITLINE_PREVIEW_APK: ${{ steps.preview.outputs.apk }}
         run: |
           mkdir "$RUNNER_TEMP/habitline-prototype"
           git archive 8dc549d88534089f81d97706e6e7bdc5907408fb android | tar -x -C "$RUNNER_TEMP/habitline-prototype"
@@ -136,6 +168,22 @@ jobs:
             cp -a android/app/build/outputs/androidTest-results/connected/debug android/android-test-api34
           fi
           exit "$status"
+
+      - name: Upload verified Habitline Preview APK
+        if: steps.preview.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habitline-preview-${{ steps.inspect.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.preview.outputs.apk }}
+          if-no-files-found: error
+
+      - name: Preserve Habitline Preview screen evidence
+        if: ${{ !cancelled() && steps.preview.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habitline-preview-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/habitline-preview-ui/
+          if-no-files-found: ignore
 
       - name: Run Android unit tests and lint
         if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}

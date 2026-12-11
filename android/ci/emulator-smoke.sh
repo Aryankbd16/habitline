@@ -245,4 +245,8 @@ verify_instrumentation || {
   result=$?
   if [[ "$status" == 0 ]]; then status=$result; fi
 }
+if [[ "$status" == 0 && -n "${HABITLINE_PREVIEW_APK:-}" ]]; then
+  require_step "preview APK installation alongside the debug APK" adb install "$HABITLINE_PREVIEW_APK"
+  require_step "preview UI smoke" python3 android/ci/preview_smoke.py "$RUNNER_TEMP/habitline-preview-ui"
+fi
 exit "$status"
