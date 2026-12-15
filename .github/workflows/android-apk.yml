@@ -146,6 +146,7 @@ jobs:
           echo "apk=android/$apk" >> "$GITHUB_OUTPUT"
 
       - name: Test offline upgrades, Room, and Keystore pairing on API 34
+        id: api34
         if: ${{ !cancelled() && steps.debug_artifact.outcome == 'success' }}
         env:
           HABITLINE_PREVIEW_APK: ${{ steps.preview.outputs.apk }}
@@ -170,7 +171,7 @@ jobs:
           exit "$status"
 
       - name: Upload verified Habitline Preview APK
-        if: steps.preview.outcome == 'success'
+        if: steps.preview.outcome == 'success' && steps.api34.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: habitline-preview-${{ steps.inspect.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -178,12 +179,12 @@ jobs:
           if-no-files-found: error
 
       - name: Preserve Habitline Preview screen evidence
-        if: ${{ !cancelled() && steps.preview.outcome == 'success' }}
+        if: steps.preview.outcome == 'success' && steps.api34.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: habitline-preview-ui-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/habitline-preview-ui/
-          if-no-files-found: ignore
+          if-no-files-found: error
 
       - name: Run Android unit tests and lint
         if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}

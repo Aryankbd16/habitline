@@ -246,6 +246,13 @@ verify_instrumentation || {
   if [[ "$status" == 0 ]]; then status=$result; fi
 }
 if [[ "$status" == 0 && -n "${HABITLINE_PREVIEW_APK:-}" ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+    echo 'Preview co-installation requires the disposable GitHub-hosted emulator.' >&2
+    exit 1
+  fi
+  # Instrumentation teardown can remove com.habitline before the preview check.
+  require_step "debug APK reinstallation after instrumentation" adb install -r "$debug_apk"
+  require_step "reinstalled debug APK validation" verify_permission_target
   require_step "preview APK installation alongside the debug APK" adb install "$HABITLINE_PREVIEW_APK"
   require_step "preview UI smoke" python3 android/ci/preview_smoke.py "$RUNNER_TEMP/habitline-preview-ui"
 fi
