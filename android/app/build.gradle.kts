@@ -18,15 +18,15 @@ android {
     }
 
     buildTypes {
-        create("preview") {
-            initWith(getByName("debug"))
-            applicationIdSuffix = ".preview"
-            versionNameSuffix = "-preview"
-            matchingFallbacks += "debug"
-            signingConfig = signingConfigs.getByName("debug")
-        }
         release {
             isMinifyEnabled = false
+        }
+        create("preview2") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview2"
+            versionNameSuffix = "-preview2"
+            matchingFallbacks += "release"
+            signingConfig = null
         }
     }
 
@@ -51,6 +51,29 @@ android {
     }
     sourceSets.getByName("test").resources.srcDir("../../shared/fixtures")
     sourceSets.getByName("androidTest").assets.srcDir("schemas")
+}
+
+// Hosted CI passes unsigned intermediates to the protected signing job.
+// Locally the signer reads .env itself so Gradle never handles the passwords.
+val hostedCandidate = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true" &&
+    providers.gradleProperty("unsignedCandidate").orNull == "true"
+for ((variant, target) in mapOf("release" to "production", "preview2" to "preview2")) {
+    val version = android.defaultConfig.versionName!! + if (variant == "preview2") "-preview2" else ""
+    val code = android.defaultConfig.versionCode!!
+    val sdk = androidComponents.sdkComponents.sdkDirectory
+    tasks.matching { it.name == "assemble" + variant.replaceFirstChar { c -> c.uppercase() } }.configureEach {
+        if (!hostedCandidate) {
+            outputs.upToDateWhen { false }
+            doLast {
+                project.exec {
+                    commandLine(if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3",
+                        "-B", rootProject.file("ci/local_sign.py"), target,
+                        layout.buildDirectory.file("outputs/apk/$variant/app-$variant-unsigned.apk").get().asFile,
+                        sdk.get().dir("build-tools/34.0.0").asFile, code, version)
+                }
+            }
+        }
+    }
 }
 
 kapt {

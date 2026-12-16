@@ -70,15 +70,21 @@ if [[ "$actual_api" != "$api" ]]; then
   exit 1
 fi
 adb shell wm dismiss-keyguard
-if [[ -n "${RELEASE_UPDATE_PREVIOUS_CODE:-}" ]]; then
+if [[ -n "${RELEASE_UPDATE_CURRENT_CODE:-}" ]]; then
   installed_code() {
-    adb shell dumpsys package com.habitline | tr -d '\r' | sed -n 's/^ *versionCode=\([0-9]*\) .*/\1/p'
+    adb shell dumpsys package "${RELEASE_UPDATE_PACKAGE:-com.habitline}" | tr -d '\r' | sed -n 's/^ *versionCode=\([0-9]*\) .*/\1/p'
   }
-  adb install release/previous.apk
-  test "$(installed_code)" = "$RELEASE_UPDATE_PREVIOUS_CODE"
-  adb install -r release/current.apk
+  if [[ -n "${RELEASE_UPDATE_PREVIOUS_CODE:-}" ]]; then
+    adb install release/previous.apk
+    test "$(installed_code)" = "$RELEASE_UPDATE_PREVIOUS_CODE"
+    adb install -r release/current.apk
+    result="updated in place from code $RELEASE_UPDATE_PREVIOUS_CODE to"
+  else
+    adb install release/current.apk
+    result="installed fresh at"
+  fi
   test "$(installed_code)" = "$RELEASE_UPDATE_CURRENT_CODE"
-  echo "API $api installed com.habitline code $RELEASE_UPDATE_PREVIOUS_CODE and updated in place to $RELEASE_UPDATE_CURRENT_CODE." >> "$GITHUB_STEP_SUMMARY"
+  echo "API $api ${RELEASE_UPDATE_PACKAGE:-com.habitline} $result code $RELEASE_UPDATE_CURRENT_CODE." >> "$GITHUB_STEP_SUMMARY"
   exit 0
 fi
 adb shell wm size 1080x1920

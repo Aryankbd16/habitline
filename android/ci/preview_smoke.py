@@ -10,13 +10,13 @@ import stage_c_smoke as ui
 from stage_c_smoke import adb, find, input_text, tap
 
 
-PREVIEW = "com.habitline.preview"
+PREVIEW = "com.habitline.preview2"
 NAVIGATION = ("nav_dashboard", "nav_habits", "nav_calendar", "nav_progress", "nav_profile")
 
 
 def verify_separate_installations():
     apps = adb("shell", "pm", "list", "packages", "-U")
-    uids = dict(re.findall(r"^package:(com\.habitline(?:\.preview)?) uid:(\d+)$", apps, re.M))
+    uids = dict(re.findall(r"^package:(com\.habitline(?:\.preview2)?) uid:(\d+)$", apps, re.M))
     assert uids.keys() == {"com.habitline", PREVIEW}, uids
     assert uids["com.habitline"] != uids[PREVIEW], uids
     print("Habitline debug and Preview are installed together with distinct Android UIDs.")
