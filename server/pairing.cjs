@@ -1,5 +1,5 @@
 const https = require('node:https')
-const { createPublicKey, randomInt, randomUUID, X509Certificate } = require('node:crypto')
+const { createHmac, createPublicKey, randomBytes, randomInt, randomUUID, X509Certificate } = require('node:crypto')
 const path = require('node:path')
 const express = require('express')
 const QR = require('qrcode')
@@ -82,6 +82,9 @@ function limited() {
 function pairingService({ db, dataDir, clock = Date.now, adapter = network, devicePort = DEVICE_PORT, verifyCsr = readCsr, observeDeviceTls, sync }) {
   const store = pairingStore(db)
   const offers = new Map()
+  // Reconstruct an open offer for its owner without persisting its bearer code.
+  const displayKey = randomBytes(32)
+  const offerSecret = id => createHmac('sha256', displayKey).update(id).digest('base64url')
   const rates = { enrollment: limited(), device: limited() }
   const syncRate = limited()
   let config = store.configuration()
@@ -239,6 +242,25 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
     if (!uuid(id)) fail(400)
     for (const item of offers.values()) if (item.claim === id && item.expires > clock()) return item
     fail(404, 'offer_unavailable')
+  }
+
+  async function display(account, id) {
+    const item = getOffer(id)
+    const current = enabled
+    function checkOpen() {
+      if (getOffer(id) !== item || item.account !== account || item.state !== 'open' ||
+          !current?.enrollment || enabled !== current || !adapter.present(current.selected)) fail(404, 'offer_unavailable')
+    }
+    checkOpen()
+    const payload = {
+      v: 1, ip: current.selected.ip, pair: current.enrollment.port, device: current.device.port,
+      offer: id, secret: offerSecret(id), expires: item.expires, ca: current.authority.server.cert.raw.toString('base64url'),
+      fingerprint: current.fingerprint,
+    }
+    const manual = 'habitline-pair:v1:' + Buffer.from(JSON.stringify(payload)).toString('base64url')
+    const qr = await QR.toDataURL(manual, { errorCorrectionLevel: 'M', margin: 4, width: 480 }).catch(() => null)
+    checkOpen()
+    return { offer: toPublic(item), manual, qr, address: payload.ip, port: payload.pair, fingerprint: payload.fingerprint }
   }
 
   function checkSecret(item, secret) {
@@ -486,20 +508,13 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
           fail(409, 'interface_lost')
         }
         const now = clock()
-        const secret = token()
-        const item = { id: randomUUID(), account, created: now, expires: now + OFFER_LIFE, state: 'open',
+        const id = randomUUID()
+        const secret = offerSecret(id)
+        const item = { id, account, created: now, expires: now + OFFER_LIFE, state: 'open',
           secretHash: fingerprint(decode(secret, 32)), attempts: 0 }
-        const payload = {
-          v: 1, ip: current.selected.ip, pair: current.enrollment.port, device: current.device.port,
-          offer: item.id, secret, expires: item.expires, ca: current.authority.server.cert.raw.toString('base64url'),
-          fingerprint: current.fingerprint,
-        }
-        const manual = 'habitline-pair:v1:' + Buffer.from(JSON.stringify(payload)).toString('base64url')
         offers.set(item.id, item)
         try {
-          const qr = await QR.toDataURL(manual, { errorCorrectionLevel: 'M', margin: 4, width: 480 })
-          if (enabled !== current || !current.enrollment || getOffer(item.id) !== item) fail(409, 'interface_lost')
-          return { offer: toPublic(item), manual, qr, address: payload.ip, port: payload.pair, fingerprint: payload.fingerprint }
+          return await display(account, id)
         } catch (error) {
           retireOffer(item)
           sweep()
@@ -507,6 +522,7 @@ function pairingService({ db, dataDir, clock = Date.now, adapter = network, devi
         }
       })
     },
+    display,
     approve(account, id, input) {
       if (!uuid(id) || !exact(input, ['code','claim']) || typeof input.code !== 'string' || !/^\d{6}$/.test(input.code)) fail(400)
       const item = getOffer(id)
@@ -555,6 +571,7 @@ function installPairing(app, db, dataDir, requireUser, sync) {
   router.post('/interface', async (req, res) => res.json(await service.enable(req.userId, req.body)))
   router.delete('/interface', async (req, res) => { noBody(req); await service.disable(req.userId); res.sendStatus(204) })
   router.post('/offers', async (req, res) => { noBody(req); res.status(201).json(await service.start(req.userId)) })
+  router.post('/offers/:id/display', async (req, res) => { noBody(req); res.json(await service.display(req.userId, req.params.id)) })
   router.post('/offers/:id/approve', (req, res) => { service.approve(req.userId, req.params.id, req.body); res.sendStatus(204) })
   router.delete('/offers/:id', (req, res) => { noBody(req); service.cancel(req.userId, req.params.id); res.sendStatus(204) })
   router.delete('/devices/:id', (req, res) => { noBody(req); service.revoke(req.userId, req.params.id); res.sendStatus(204) })

@@ -468,6 +468,32 @@ async function main() {
       return offer.ip === ip && offer.fingerprint === fingerprint && offer.expires > Date.now()
         && document.querySelector('img[alt="One-time Wi-Fi pairing QR code"]')?.naturalWidth > 0
     }, expectedIp, active.fingerprint), 'rendered pairing QR and matching manual offer')
+    const qrSelector = 'img[alt="One-time Wi-Fi pairing QR code"]'
+    const firstId = (await pairingStatus()).offers[0].id
+    await evaluateFn(selector => document.querySelector(selector).dispatchEvent(new Event('error')), qrSelector)
+    await appear('Enter the manual code on Android')
+    assert.ok(await evaluate("document.querySelector('textarea[readonly]').value.startsWith('habitline-pair:v1:')"))
+    await evaluate('window.beforePairingReload = true')
+    await call('Page.reload', {})
+    await waitFor(() => evaluate('!window.beforePairingReload'), 'new Settings document')
+    await appear('Manual pairing code')
+    await waitFor(() => evaluateFn(selector => document.querySelector(selector)?.naturalWidth > 0, qrSelector), 'QR after Settings reload')
+    assert.equal((await pairingStatus()).offers[0].id, firstId)
+    await click('Cancel pairing')
+    await appear('Pair Android device')
+    assert.ok(await evaluateFn(selector => !document.querySelector(selector), qrSelector))
+    await click('Pair Android device')
+    await appear('Manual pairing code')
+    const nextOffer = (await pairingStatus()).offers[0]
+    assert.notEqual(nextOffer.id, firstId)
+    assert.ok(await evaluateFn(id => {
+      const code = document.querySelector('textarea[readonly]').value
+      return JSON.parse(atob(code.split(':')[2].replace(/-/g, '+').replace(/_/g, '/'))).offer === id
+    }, nextOffer.id))
+    await evaluateFn(expires => { window.originalNow = Date.now; Date.now = () => expires }, nextOffer.expires)
+    await appear('Pairing offer expired.')
+    assert.ok(await evaluateFn(selector => !document.querySelector(selector) && !document.querySelector('textarea[readonly]'), qrSelector))
+    await evaluate('Date.now = window.originalNow; delete window.originalNow')
     await click('Turn off pairing')
     await appear('Wi-Fi pairing is off.')
     assert.equal((await pairingStatus()).offers.length, 0)

@@ -12,6 +12,7 @@ export default function LocalPairing({ account }) {
   const [data, setData] = useState(null)
   const [choice, setChoice] = useState('')
   const [transfer, setTransfer] = useState(null)
+  const [expiredId, setExpiredId] = useState(null)
   const [code, setCode] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -32,6 +33,25 @@ export default function LocalPairing({ account }) {
   }, [refresh])
   const offer = data?.offers?.[0]
   const selected = data?.selected
+  const openId = offer?.state === 'open' && offer.id !== expiredId && offer.expires > Date.now() ? offer.id : null
+  const displayedId = transfer?.offer.id
+  useEffect(() => {
+    if (!openId || openId === displayedId) return
+    let active = true
+    request('/offers/' + openId + '/display', { method: 'POST' })
+      .then(result => { if (active) setTransfer(result) })
+      .catch(() => { if (active) setNotice('Could not load the pairing code. Reopen Settings to try again.') })
+    return () => { active = false }
+  }, [openId, displayedId])
+  useEffect(() => {
+    if (!offer?.id || offer.state !== 'open') return
+    const timer = setTimeout(() => {
+      setExpiredId(offer.id)
+      setTransfer(null)
+      void refresh()
+    }, Math.max(0, offer.expires - Date.now()))
+    return () => clearTimeout(timer)
+  }, [offer?.id, offer?.state, offer?.expires, refresh])
   useEffect(() => {
     if (transfer && (offer?.state !== 'open' || offer?.id !== transfer.offer.id) && !busy) setTransfer(null)
   }, [offer, transfer, busy])
@@ -72,15 +92,17 @@ export default function LocalPairing({ account }) {
       onClick={() => act(async () => { setTransfer(await request('/offers', { method: 'POST' })); setCode('') })}>Pair Android device</button>}
     {offer && <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] p-4">
       <p>Account <strong>{account}</strong> · Expires {time(offer.expires)}</p>
-      {offer.state === 'open' ? (transfer ? <>
+      {offer.state === 'open' ? (openId && displayedId === openId ? <>
         <p>Scan the code from Android Profile. Compare the laptop fingerprint on both screens.</p>
-        <img className="h-auto w-96 max-w-full rounded-md bg-white" alt="One-time Wi-Fi pairing QR code" src={transfer.qr} />
+        {transfer.qr ? <img className="h-auto w-[480px] max-w-full rounded-md bg-white" alt="One-time Wi-Fi pairing QR code" src={transfer.qr}
+          onError={() => setTransfer(current => current?.offer.id === openId ? { ...current, qr: null } : current)} />
+          : <p role="alert">The QR code could not be displayed. Enter the manual code on Android.</p>}
         <label className="block">Manual pairing code for {transfer.address}:{transfer.port}
           <textarea readOnly rows={2} className={field + ' font-mono'} value={transfer.manual} spellCheck={false} autoComplete="off" />
         </label>
         <button className={button} type="button" disabled={busy}
           onClick={() => act(() => navigator.clipboard.writeText(transfer.manual))}>Copy manual code</button>
-      </> : <p>Cancel this offer to generate a new one-time code.</p>) : <>
+      </> : <p>{openId ? 'Loading pairing code…' : 'Pairing offer expired.'}</p>) : <>
         <p>Requested by <strong>{offer.deviceName}</strong> · {time(offer.requestedAt || offer.created)}</p>
         <p>Device fingerprint <code className="break-all">{fingerprint(offer.identity)}</code></p>
         <p>Android profile <code className="break-all">{offer.profile}</code></p>

@@ -24,6 +24,30 @@ const offerFields = (offer, purpose, nonce, device, claim) =>
   ['habitline-pairing-v1', purpose, offer.fingerprint, offer.offer, nonce, device.installation, profile, device.digest,
     ...(claim ? [claim] : [])]
 
+test('display returns the same QR and manual offer only to its owner while open', async () => {
+  const f = await fixture()
+  const unavailable = { pairingCode: 'offer_unavailable' }
+  try {
+    const first = await f.service.start(owner)
+    const id = first.offer.id
+    const restored = await f.service.display(owner, id)
+    assert.ok(first.manual === restored.manual && first.qr === restored.qr)
+    const expectedQr = await require('qrcode').toDataURL(restored.manual, { errorCorrectionLevel: 'M', margin: 4, width: 480 })
+    assert.ok(restored.qr === expectedQr, 'displayed QR encodes the Android manual payload')
+    const payload = JSON.parse(Buffer.from(restored.manual.slice('habitline-pair:v1:'.length), 'base64url'))
+    assert.deepEqual(Object.keys(payload).sort(), ['ca','device','expires','fingerprint','ip','offer','pair','secret','v'])
+    assert.equal(payload.offer, id)
+    assert.equal(payload.fingerprint, fingerprint(Buffer.from(payload.ca, 'base64url')))
+    await assert.rejects(f.service.display(other, id), unavailable)
+    f.service.cancel(owner, id)
+    await assert.rejects(f.service.display(owner, id), unavailable)
+    const next = await f.service.start(owner)
+    assert.ok(next.qr !== first.qr && next.manual !== first.manual)
+    f.advance(next.offer.expires - f.now())
+    await assert.rejects(f.service.display(owner, next.offer.id), unavailable)
+  } finally { await f.close() }
+})
+
 async function device() {
   const keys = await crypto.webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
   const privateKey = crypto.KeyObject.from(keys.privateKey)
@@ -192,6 +216,7 @@ test('pairing uses verified TLS, explicit approval, mTLS activation, renewal, ac
     const claimId = accepted.body.claim
     assert.equal((await send(offer, 'pair', 'claim', body)).status, 404)
     assert.deepEqual((await send(offer, 'pair', 'collection', { claim: claimId })).body, { state: 'awaiting' })
+    await assert.rejects(f.service.display(owner, offer.offer), { pairingCode: 'offer_unavailable' })
     assert.equal((await send(offer, 'pair', 'certificate', { claim: claimId, proof: '' })).status, 409)
     assert.throws(() => f.service.approve(other, offer.offer, { code: accepted.body.code, claim: claimId }))
     assert.throws(() => f.service.approve(owner, offer.offer, { code: (Number(accepted.body.code) + 1).toString().padStart(6, '0').slice(-6), claim: claimId }))
