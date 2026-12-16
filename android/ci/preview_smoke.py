@@ -23,8 +23,7 @@ def verify_separate_installations():
 
 
 def launch():
-    result = adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-                 "-c", "android.intent.category.LAUNCHER", "-p", PREVIEW)
+    result = adb("shell", "am", "start", "-W", "-n", f"{PREVIEW}/com.habitline.ui.MainActivity")
     assert "Status: ok" in result and PREVIEW + "/" in result, result
 
 
