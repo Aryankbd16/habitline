@@ -116,7 +116,7 @@ jobs:
       - name: Assemble debug APK
         working-directory: android
         run: |
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug 2>&1 | tee assemble.log
+          ./gradlew --no-daemon --stacktrace --console=plain :app:assembleDebug :app:signingReport 2>&1 | tee assemble.log
 
       - name: Verify signature and read packaged manifest
         id: inspect
@@ -124,9 +124,17 @@ jobs:
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           sdk="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           "$sdk/apksigner" verify --verbose --print-certs "$apk" | tee android/debug-signature.log
-          keytool -exportcert -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android | sha256sum > "$RUNNER_TEMP/test-cert.sha256"
-          read -r test_pin _ < "$RUNNER_TEMP/test-cert.sha256"
-          grep -Fxi "Signer #1 certificate SHA-256 digest: $test_pin" android/debug-signature.log
+          store=$(awk '/^Variant: debug$/ {debug=1; next} /^Variant:/ {debug=0} debug && /^Store: / {sub(/^Store: /,""); print}' android/assemble.log)
+          test_pin=$(awk '/^Variant: debug$/ {debug=1; next} /^Variant:/ {debug=0} debug && /^SHA-256: / {gsub(/:/,"",$2); print tolower($2)}' android/assemble.log)
+          [[ -f "$store" && "$test_pin" =~ ^[0-9a-f]{64}$ ]]
+          grep -Fx 'Number of signers: 1' android/debug-signature.log
+          grep -Eq '^Signer #1 certificate DN: .*CN=Android Debug(,|$)' android/debug-signature.log
+          if ! grep -Fxi "Signer #1 certificate SHA-256 digest: $test_pin" android/debug-signature.log; then
+            echo "Gradle's reported debug signer $test_pin does not match the packaged APK."
+            exit 1
+          fi
+          printf '%s\n' "$test_pin" > "$RUNNER_TEMP/test-cert.sha256"
+          printf 'test_store=%s\n' "$store" >> "$GITHUB_OUTPUT"
           "$sdk/aapt" dump badging "$apk" > android/debug-manifest.log
           "$sdk/aapt" dump permissions "$apk" > android/debug-permissions.log
           grep -F "package: name='com.habitline'" android/debug-manifest.log
@@ -155,9 +163,11 @@ jobs:
 
       - name: Assemble unsigned Preview 2 and prepare an emulator-only copy
         id: preview
+        if: '!inputs.verify_production_credentials'
         working-directory: android
         env:
           TEST_PASS: android
+          TEST_STORE: ${{ steps.inspect.outputs.test_store }}
         run: |
           ./gradlew --no-daemon -PunsignedCandidate=true :app:assemblePreview2 :app:testPreview2UnitTest :app:lintPreview2
           unsigned=app/build/outputs/apk/preview2/app-preview2-unsigned.apk
@@ -165,7 +175,7 @@ jobs:
             mkdir -p "$RUNNER_TEMP/candidates"
             cp "$unsigned" "$RUNNER_TEMP/candidates/current.apk"
           fi
-          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign --ks "$HOME/.android/debug.keystore" \
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign --ks "$TEST_STORE" \
             --ks-key-alias androiddebugkey --ks-pass env:TEST_PASS --key-pass env:TEST_PASS \
             --out "$RUNNER_TEMP/emulator-only.apk" "$unsigned"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/emulator-only.apk" > preview-test-signature.log
@@ -175,7 +185,7 @@ jobs:
 
       - name: Test offline upgrades, Room, and Keystore pairing on API 34
         id: api34
-        if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.verify_production_credentials && steps.inspect.outcome == 'success' }}
         env:
           HABITLINE_PREVIEW_APK: ${{ steps.preview.outputs.apk }}
         run: |
@@ -207,14 +217,14 @@ jobs:
           if-no-files-found: error
 
       - name: Run Android unit tests and lint
-        if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.verify_production_credentials && steps.inspect.outcome == 'success' }}
         working-directory: android
         run: |
           node --test ../tests/phase5-schedules.test.cjs ../tests/stage-d-parity.test.cjs
           ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug 2>&1 | tee checks.log
 
       - name: Test native capabilities, backups, and Keystore pairing on API 26
-        if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.verify_production_credentials && steps.inspect.outcome == 'success' }}
         env:
           HABITLINE_EMULATOR_API: 26
         run: bash android/ci/emulator-smoke.sh 2>&1 | tee android/emulator-api26.log
