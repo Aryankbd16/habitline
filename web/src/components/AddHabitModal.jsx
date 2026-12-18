@@ -29,7 +29,7 @@ const emptyForm = {
   xpValue: 10,
   priority: 'medium',
   startDate: todayStr(),
-  reminderTime: '',
+  reminderTimes: [],
 }
 
 export default function AddHabitModal({ open, onClose, editingHabit }) {
@@ -52,7 +52,7 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
         xpValue: editingHabit.xpValue ?? 10,
         priority: editingHabit.priority || 'medium',
         startDate: editingHabit.startDate || todayStr(),
-        reminderTime: editingHabit.reminderTime || '',
+        reminderTimes: editingHabit.reminderTime?.split(',') || [],
       })
     } else if (open) {
       setForm({ ...emptyForm, startDate: todayStr() })
@@ -87,7 +87,7 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
         xpValue: Number(form.xpValue),
         priority: form.priority,
         startDate: form.startDate,
-        reminderTime: form.reminderTime || null,
+        reminderTime: [...form.reminderTimes].sort().join(',') || null,
         frequency:
           form.frequencyType === 'daily'
             ? { type: 'daily' }
@@ -265,13 +265,25 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
               <option value="high" className="bg-[var(--bg-surface)] text-[var(--text-main)]">High Priority</option>
             </select>
           </Field>
-          <Field label="Reminder Time">
-            <input
-              type="time"
-              value={form.reminderTime}
-              onChange={(e) => setForm((f) => ({ ...f, reminderTime: e.target.value }))}
-              className="w-full bg-[var(--bg-surface-elevated)] text-[var(--text-main)] rounded-2xl px-3.5 py-3 text-sm outline-none border border-[var(--border-color)] focus:border-[var(--accent)] font-mono-num font-medium transition"
-            />
+          <Field label="Reminder times">
+            {form.reminderTimes.map((time, index) => (
+              <div className="flex gap-2" key={index}>
+                <input aria-label={`Reminder time ${index + 1}`} type="time" required value={time}
+                  onChange={event => {
+                    const value = event.target.value
+                    if (value !== time && form.reminderTimes.includes(value)) {
+                      setError('This time is already scheduled.')
+                      return
+                    }
+                    setError('')
+                    setForm(f => ({ ...f, reminderTimes: f.reminderTimes.map((t, i) => i === index ? value : t) }))
+                  }} />
+                <button type="button" aria-label={`Remove reminder ${index + 1}`}
+                  onClick={() => setForm(f => ({ ...f, reminderTimes: f.reminderTimes.filter((_, i) => i !== index) }))}>Remove</button>
+              </div>
+            ))}
+            <button type="button" disabled={form.reminderTimes.length >= 10 || form.reminderTimes.includes('')}
+              onClick={() => setForm(f => ({ ...f, reminderTimes: [...f.reminderTimes, ''] }))}>Add Reminder Time</button>
           </Field>
         </div>
 

@@ -69,6 +69,7 @@ class SigningPolicy(unittest.TestCase):
             evidence.check_published_versions("production", {"versionCode": 7})
 
     def test_legacy_debug_distribution_requires_an_increasing_code(self):
+        self.entry["lastDistribution"] = dict(package="com.habitline", versionCode=7, versionName="legacy", run="123", artifactId="123", artifact="debug", signerTransition="legacy-debug")
         baseline = self.entry["lastDistribution"]
         self.assertEqual(baseline["signerTransition"], "legacy-debug")
         self.assertEqual(evidence.previous_release(self.entry, 8)["versionCode"], 7)

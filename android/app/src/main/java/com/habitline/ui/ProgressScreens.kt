@@ -444,11 +444,12 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
             when {
                 it.archived != null -> R.string.target_section_history
                 it.progress.complete -> R.string.target_section_complete
-                it.end != null && it.end < today -> R.string.target_section_history
-                else -> R.string.target_section_active
+                it.end != null && (it.end < today || it.end < it.start) -> R.string.target_section_history
+                activeTarget(it.start, it.end, it.archived, it.progress.complete, today) -> R.string.target_section_active
+                else -> R.string.target_upcoming
             }
         }
-        for (heading in listOf(R.string.target_section_active, R.string.target_section_complete, R.string.target_section_history)) {
+        for (heading in listOf(R.string.target_section_active, R.string.target_upcoming, R.string.target_section_complete, R.string.target_section_history)) {
             val entries = sections[heading] ?: continue
             content.addView(activity.makeSectionHeading(string(heading), entries.size.toString()))
             for (row in entries) targetCard(state, row, challenge)
@@ -472,6 +473,7 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
         val statusLabel = when {
             row.archived != null -> string(R.string.target_archived)
             row.progress.complete -> string(R.string.target_section_complete)
+            row.end != null && row.end < row.start -> string(R.string.target_ended)
             row.start > today -> string(R.string.target_upcoming)
             row.end != null && row.end < today -> string(R.string.target_ended)
             else -> string(R.string.target_section_active)
@@ -710,6 +712,9 @@ private data class AnalyticsReport(
     val insights: List<ProgressInsight>, val consistency: List<Pair<LocalHabit, AnalyticsTotals>>,
     val firstOffset: Int, val offset: Int
 )
+
+internal fun activeTarget(start: String, end: String?, archived: String?, complete: Boolean, today: String) =
+    archived == null && !complete && start <= today && (end == null || today <= end)
 
 private data class TargetRow(
     val id: String, val title: String, val description: String, val start: String, val end: String?,

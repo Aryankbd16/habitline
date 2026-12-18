@@ -124,7 +124,12 @@ const originOf = ({ platform, installation, profile }) => ({ platform, installat
 const range = (v) => v.end === null || v.end >= v.start
 const unique = (items) => new Set(items).size === items.length
 const dayMask = integer(1, 127)
-const reminder = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v)
+function validReminderTimes(value) {
+  if (typeof value !== 'string') return false
+  const times = value.split(',')
+  return times.length <= 10 && new Set(times).size === times.length &&
+    times.every(time => /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))
+}
 
 const revision = (v) => fields({
   id, from: nullable(date), start: date, days: dayMask, frequency: enumOf('daily', 'weekly'), points, archived: boolean,
@@ -136,7 +141,7 @@ const SHAPES = {
   habit: { id, name: (v) => nonblank(v, 512), description: (v) => text(v, 2000), category: (v) => nonblank(v, 60),
     icon: nullable((v) => text(v, 128)), priority: enumOf('low', 'medium', 'high'), difficulty: nullable((v) => text(v, 120)),
     habitType: nullable((v) => nonblank(v, 32)), createdAt: instant, updatedAt: nullable(instant),
-    reward: integer(0, 100), reminderTime: nullable(reminder), reminderDays: nullable(dayMask), revisions: list(revision, 1, 1024) },
+    reward: integer(0, 100), reminderTime: nullable(validReminderTimes), reminderDays: nullable(dayMask), revisions: list(revision, 1, 1024) },
   completion: { id, habit: id, day: date, at: nullable(instant), points: nullable(points), xp: nullable(integer(0, 100)) },
   link: { id, first: id, second: id, kind: enumOf(...KINDS), createdAt: nullable(instant) },
   goal: { ...commonTarget, description: (v) => text(v, 2000), end: nullable(date), habits: list(id, 0, 200), createdAt: nullable(instant) },
@@ -288,5 +293,5 @@ function normalized(value) {
   return value
 }
 const equivalent = (a, b) => JSON.stringify(normalized(a)) === JSON.stringify(normalized(b))
-module.exports = { LIMIT, MAX_LINE, MAX_ROWS, AWARDS, TYPES, counts, pack, unpack, readArchive, zip, hash, key, logicalKey,
+module.exports = { validReminderTimes, LIMIT, MAX_LINE, MAX_ROWS, AWARDS, TYPES, counts, pack, unpack, readArchive, zip, hash, key, logicalKey,
   validate, validateRecord, validateRecords, normalized, equivalent, fail, originOf, parseStrictJson: json }

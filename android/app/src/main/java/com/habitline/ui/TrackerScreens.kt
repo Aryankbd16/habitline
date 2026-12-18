@@ -169,9 +169,8 @@ internal fun MainActivity.dashboardScreen(): ScreenRenderer {
             // Active goals preview
             val calculator = TargetProgressCalculator(state)
             val activeGoals = state.progress.goals
-                .filter { it.archivedOn == null }
                 .map { it to calculator.goal(it) }
-                .filter { !it.second.complete }
+                .filter { (goal, progress) -> activeTarget(goal.startDate, goal.targetDate, goal.archivedOn, progress.complete, state.today.toString()) }
                 .take(2)
             binding.dashboardGoalsCard.isVisible = activeGoals.isNotEmpty()
             binding.dashboardGoalsRows.removeAllViews()
@@ -557,7 +556,7 @@ private fun ItemHabitBinding.bindRow(row: HabitRow, open: (String) -> Unit) {
     )
 
     val barColor = when {
-        isDone -> R.color.accent_teal
+        isDone -> R.color.completed_indicator
         row.habit.priority == "high" -> R.color.app_error
         row.habit.priority == "low" -> R.color.accent_indigo
         else -> R.color.app_primary

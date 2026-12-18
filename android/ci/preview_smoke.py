@@ -65,6 +65,7 @@ def check_navigation(density):
 
 def select_theme(theme):
     tap("nav_profile")
+    tap("profile_settings", scroll=True)
     tap("theme_" + theme, scroll=True)
     tap("save_profile", scroll=True, enabled="true")
     find("theme_" + theme, checked="true", scroll=True)

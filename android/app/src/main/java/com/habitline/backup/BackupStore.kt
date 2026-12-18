@@ -612,7 +612,7 @@ internal class BackupStore(
                     "habit" -> {
                         require(!dao.hasReplicaDependents(id))
                         tracker.deleteHabit(id)
-                        for (key in listOf("reminder-weekdays", "reminder-delivered", "reminder-action")) {
+                        for (key in listOf("reminder-weekdays", "reminder-delivered", "reminder-delivered-times", "reminder-action")) {
                             tracker.deletePreference(owner, "$key/$id")
                         }
                     }

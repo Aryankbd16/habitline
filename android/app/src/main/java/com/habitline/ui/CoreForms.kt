@@ -209,6 +209,11 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
 
 internal fun MainActivity.profileScreen(): ScreenRenderer {
     val binding = ScreenProfileBinding.inflate(layoutInflater, content, false)
+    binding.profileForm.isVisible = model.profileExpanded
+    binding.profileSettings.setOnClickListener {
+        model.profileExpanded = !model.profileExpanded
+        binding.profileForm.isVisible = model.profileExpanded
+    }
     content.addView(binding.root)
     binding.root.isFocusableInTouchMode = true
     binding.root.requestFocus()

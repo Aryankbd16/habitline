@@ -71,4 +71,5 @@
 
     <!-- System Bars -->
     <bool name="light_system_bars">true</bool>
+    <color name="completed_indicator">#418B55</color>
 </resources>

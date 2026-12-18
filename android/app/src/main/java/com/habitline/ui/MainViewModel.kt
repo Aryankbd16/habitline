@@ -61,6 +61,10 @@ internal class MainViewModel(application: Application, private val saved: SavedS
     var calendarDate: LocalDate?
         get() = saved.get<String>("calendarDate")?.let(LocalDate::parse)
         set(value) { saved["calendarDate"] = value?.toString() }
+    var profileExpanded: Boolean
+        get() = saved["profileExpanded"] ?: false
+        set(value) { saved["profileExpanded"] = value }
+
     var profileDraft: Bundle?
         get() = saved["profileDraft"]
         set(value) { saved["profileDraft"] = value }
@@ -187,7 +191,10 @@ internal class MainViewModel(application: Application, private val saved: SavedS
     fun refreshTime() { localTime.value = hour() }
     fun clearMessage() { operationMessage.value = null }
 
-    fun selectTab(tab: Tab) { saved["route"] = tab.name }
+    fun selectTab(tab: Tab) {
+        if (tab != Tab.PROFILE) profileExpanded = false
+        saved["route"] = tab.name
+    }
     val reminderDraft: Bundle? get() = saved["reminderDraft"]
 
     fun openReminder(snapshot: TrackerSnapshot, habit: LocalHabit) {

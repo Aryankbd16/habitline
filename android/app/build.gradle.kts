@@ -12,8 +12,8 @@ android {
         applicationId = "com.habitline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.6-pairing"
+        versionCode = 9
+        versionName = "1.7-reminders"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

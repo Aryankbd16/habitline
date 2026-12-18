@@ -15,4 +15,9 @@
     <string name="widget_empty_today">No habits scheduled today</string>
     <string name="widget_use_overview">Use today overview</string>
     <string name="widget_save_error">Could not save this widget.</string>
+    <string name="profile_settings">Profile Settings</string>
+    <string name="add_reminder_time">Add Reminder Time</string>
+    <string name="remove_time">Remove %1$s</string>
+    <string name="duplicate_time">This time is already scheduled.</string>
+    <item type="id" name="reminder_time" />
 </resources>

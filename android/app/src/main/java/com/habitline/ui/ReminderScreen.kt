@@ -27,7 +27,7 @@ internal fun MainActivity.reminderScreen(): ScreenRenderer {
     val dayChecks = mutableListOf<MaterialCheckBox>()
 
     fun settingsDraft() = requireNotNull(model.reminderDraft)
-    fun time() = LocalTime.parse(requireNotNull(settingsDraft().getString("time")))
+    fun times() = requireNotNull(settingsDraft().getString("time")).split(",").map(LocalTime::parse)
     fun updatePermission() {
         val missing = binding.reminderEnabled.isChecked && !notifications.available()
         binding.reminderPermissionCard.isVisible = missing
@@ -46,15 +46,42 @@ internal fun MainActivity.reminderScreen(): ScreenRenderer {
         binding.reminderError.isVisible = false
         updatePermission()
     }
-    binding.reminderTime.text = getString(R.string.reminder_time_display, time().format(formatter))
-    binding.reminderTime.setOnClickListener {
-        val current = time()
-        TimePickerDialog(this, { _, hour, minute ->
-            val newTime = LocalTime.of(hour, minute)
-            model.changeReminder { putString("time", newTime.toString()) }
-            binding.reminderTime.text = getString(R.string.reminder_time_display, newTime.format(formatter))
-        }, current.hour, current.minute, DateFormat.is24HourFormat(this)).show()
+    fun updateTimes(values: List<LocalTime>) {
+        model.changeReminder { putString("time", values.sorted().joinToString(",")) }
     }
+    fun renderTimes() {
+        binding.timeRows.removeAllViews()
+        val values = times()
+        fun pick(old: LocalTime?) {
+            val initial = old ?: values.last().plusHours(1)
+            TimePickerDialog(this, { _, hour, minute ->
+                val selected = LocalTime.of(hour, minute)
+                if (selected != old && selected in values) {
+                    android.widget.Toast.makeText(this, R.string.duplicate_time, android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    updateTimes(values.filter { it != old } + selected)
+                    renderTimes()
+                }
+            }, initial.hour, initial.minute, DateFormat.is24HourFormat(this)).show()
+        }
+        values.forEachIndexed { index, slot ->
+            val row = LinearLayout(this)
+            val label = slot.format(formatter)
+            row.addView(android.widget.Button(this).apply {
+                if (index == 0) this.id = R.id.reminder_time
+                text = getString(R.string.reminder_time_display, label)
+                setOnClickListener { pick(slot) }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (values.size > 1) row.addView(android.widget.Button(this).apply {
+                text = getString(R.string.remove_time, label)
+                setOnClickListener { updateTimes(values - slot); renderTimes() }
+            })
+            binding.timeRows.addView(row)
+        }
+        binding.addTime.isEnabled = values.size < 10
+        binding.addTime.setOnClickListener { pick(null) }
+    }
+    renderTimes()
     for (weekday in DayOfWeek.values()) {
         val bit = 1 shl (weekday.value % 7)
         val day = MaterialCheckBox(this).apply {
@@ -81,14 +108,14 @@ internal fun MainActivity.reminderScreen(): ScreenRenderer {
             binding.reminderError.isVisible = true
             return@setOnClickListener
         }
-        model.saveReminder(id, if (enabled) ReminderSettings(time(), days) else null)
+        model.saveReminder(id, if (enabled) ReminderSettings(times(), days) else null)
     }
     updatePermission()
     return { snapshot, _, busy ->
         val habit = snapshot.habits.firstOrNull { it.id == id }
         binding.reminderHabit.text = habit?.name ?: getString(R.string.habit_unavailable)
         val editable = !busy && habit != null
-        listOf(binding.reminderEnabled, binding.reminderTime, binding.saveReminder, binding.reminderPermission).forEach { it.isEnabled = editable }
+        listOf(binding.reminderEnabled, binding.saveReminder, binding.reminderPermission).forEach { it.isEnabled = editable }
         dayChecks.forEach { it.isEnabled = editable }
     }
 }

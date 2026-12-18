@@ -42,7 +42,7 @@ class NativePlansTest {
         val tokyo = due.withZoneSameInstant(ZoneId.of("Asia/Tokyo"))
         assertFalse(state.acceptsReminder(first, tokyo))
         assertNotEquals(first.due, nextReminder(state, habit, tokyo, true)?.due)
-        val edited = state.copy(reminders = mapOf(habit.id to reminder.copy(settings = reminder.settings.copy(time = LocalTime.of(11, 0)))))
+        val edited = state.copy(reminders = mapOf(habit.id to reminder.copy(settings = reminder.settings.copy(times = listOf(LocalTime.of(11, 0))))))
         assertFalse(edited.acceptsReminder(first, due.plusHours(3)))
     }
 
@@ -71,6 +71,30 @@ class NativePlansTest {
         val oldTicket = requireNotNull(nextReminder(state, habit, now, true))
         assertFalse(state.copy(habits = listOf(second)).acceptsReminder(oldTicket, now))
         assertFalse(marked.acceptsReminder(oldTicket, now))
+    }
+
+    @Test fun activeGoalsUseInclusiveLocalDatesAndExcludeInactiveRecords() {
+        val day = "2026-05-02"
+        fun active(start: String, end: String?, archived: String? = null, complete: Boolean = false) =
+            com.habitline.ui.activeTarget(start, end, archived, complete, day)
+        assertTrue(active(day, day))
+        assertTrue(active("2026-05-01", null))
+        assertFalse(active("2026-05-03", null))
+        assertFalse(active("2026-04-30", "2026-05-01"))
+        assertFalse(active(day, "2026-05-01"))
+        assertFalse(active(day, null, archived = day))
+        assertFalse(active(day, null, complete = true))
+    }
+
+    @Test fun distinctSlotsHaveIndependentDeliveryAndWeekdays() {
+        val slots = (0 until 10).map { LocalTime.of(it, 15) }
+        val settings = ReminderSettings(slots, 1 shl 1)
+        val current = state().copy(reminders = mapOf(habit.id to ReminderState(settings, monday, setOf(slots.first()))))
+        val now = monday.atStartOfDay(zone)
+        assertEquals(monday.plusWeeks(1), nextReminderAt(current, habit, now, true, slots.first())?.day)
+        for (slot in slots.drop(1)) assertEquals(monday, nextReminderAt(current, habit, now, true, slot)?.day)
+        assertTrue(runCatching { ReminderSettings(slots + LocalTime.NOON, DAILY_MASK) }.isFailure)
+        assertTrue(runCatching { ReminderSettings(listOf(slots.first(), slots.first()), DAILY_MASK) }.isFailure)
     }
 
     @Test fun widgetsExposeOnlyCurrentRowsAndRejectStaleFocusAndDates() {

@@ -19,13 +19,14 @@ internal object NativeIntents {
 
     fun reminderUri(ticket: ReminderTicket): Uri = Uri.Builder().scheme(SCHEME).authority("reminder")
         .appendPath(ticket.habitId).appendPath(ticket.updatedAt).appendPath(ticket.day.toString())
-        .appendPath(ticket.zone.id).appendPath(ticket.due.toString()).build()
+        .appendPath(ticket.zone.id).appendPath(ticket.due.toString()).appendPath(ticket.slot.toString()).build()
 
     fun readReminder(uri: Uri?): ReminderTicket? {
-        val fields = fields(uri, "reminder", 5) ?: return null
+        val fields = fields(uri, "reminder", 6) ?: fields(uri, "reminder", 5) ?: return null
         val habit = validId(fields[0]) ?: return null
         return runCatching {
-            ReminderTicket(habit, fields[1], LocalDate.parse(fields[2]), ZoneId.of(fields[3]), Instant.parse(fields[4]))
+            val ticket = ReminderTicket(habit, fields[1], LocalDate.parse(fields[2]), ZoneId.of(fields[3]), Instant.parse(fields[4]))
+            fields.getOrNull(5)?.let { ticket.copy(slot = java.time.LocalTime.parse(it)) } ?: ticket
         }.getOrNull()
     }
 

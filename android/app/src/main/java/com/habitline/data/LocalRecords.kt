@@ -34,7 +34,7 @@ data class LocalHabit(
     val priority: String = "medium",
     val difficulty: String? = null,
     val xpValue: Int = 10,
-    val reminderTime: String? = null
+    @androidx.room.ColumnInfo(name = "reminderTimes") val reminderTime: String? = null
 )
 
 @Entity(

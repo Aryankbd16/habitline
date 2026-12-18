@@ -77,7 +77,16 @@ if [[ -n "${RELEASE_UPDATE_CURRENT_CODE:-}" ]]; then
   if [[ -n "${RELEASE_UPDATE_PREVIOUS_CODE:-}" ]]; then
     adb install release/previous.apk
     test "$(installed_code)" = "$RELEASE_UPDATE_PREVIOUS_CODE"
+    if [[ "${RELEASE_UPDATE_PACKAGE:-com.habitline}" == com.habitline && "$RELEASE_UPDATE_PREVIOUS_CODE" == 8 ]]; then
+      adb shell am start -W -n com.habitline/com.habitline.ui.MainActivity
+      python3 -c 'import sys; sys.path.insert(0,"android/ci"); from stage_c_smoke import tap,input_text,find; tap("nav_profile"); input_text("profile_name","UpgradeCheck","UpgradeCheck",scroll=True); tap("save_profile",scroll=True); find("profile_hero_name",text="UpgradeCheck",scroll="up")'
+      adb shell am force-stop com.habitline
+    fi
     adb install -r release/current.apk
+    if [[ "${RELEASE_UPDATE_PACKAGE:-com.habitline}" == com.habitline && "$RELEASE_UPDATE_PREVIOUS_CODE" == 8 ]]; then
+      adb shell am start -W -n com.habitline/com.habitline.ui.MainActivity
+      python3 -c 'import sys; sys.path.insert(0,"android/ci"); from stage_c_smoke import tap,find; tap("nav_profile"); find("profile_hero_name",text="UpgradeCheck")'
+    fi
     result="updated in place from code $RELEASE_UPDATE_PREVIOUS_CODE to"
   else
     adb install release/current.apk

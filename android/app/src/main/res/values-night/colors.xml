@@ -61,4 +61,5 @@
 
     <!-- System Bars -->
     <bool name="light_system_bars">false</bool>
+    <color name="completed_indicator">#96DDA3</color>
 </resources>

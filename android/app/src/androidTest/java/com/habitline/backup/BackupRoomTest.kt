@@ -79,13 +79,14 @@ class BackupRoomTest {
             sqlite.execSQL("INSERT INTO profiles VALUES (?,?,?,NULL)", arrayOf(owner, "Stage E", stamp))
             sqlite.execSQL("INSERT INTO storage_migrations VALUES ('shared-prefs-v1',?,?,NULL)", arrayOf(owner, stamp))
             sqlite.execSQL("INSERT INTO habits (id,profileId,name,icon,createdAt,updatedAt,description,category,priority,difficulty,xpValue,reminderTime) " +
-                "VALUES (?,?, 'Prior habit','R',?,?,'','General','medium',NULL,10,NULL)", arrayOf(id, owner, stamp, stamp))
+                "VALUES (?,?, 'Prior habit','R',?,?,'','General','medium',NULL,10,'09:15')", arrayOf(id, owner, stamp, stamp))
             sqlite.execSQL("INSERT INTO schedule_revisions VALUES (?,?, '2026-01-01','2026-01-01',127,2.75,0)", arrayOf(uuid(), id))
             sqlite.execSQL("INSERT INTO completions VALUES (?,?, '2026-01-02',NULL,2.75,NULL)", arrayOf(marker, id))
         }
         val upgraded = Room.databaseBuilder(context, TrackerDatabase::class.java, name).build()
         try {
             val rows = BackupArchive.unpack(BackupStore(upgraded, root()).export()).records
+            assertEquals("09:15", rows.single { it.type == "habit" }.data.optional("reminderTime"))
             val saved = rows.single { it.type == "completion" }.data
             assertEquals(marker, saved.text("id"))
             assertNull(saved.optional("at"))

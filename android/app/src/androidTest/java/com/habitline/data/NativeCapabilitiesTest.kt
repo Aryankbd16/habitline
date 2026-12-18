@@ -154,7 +154,7 @@ class NativeCapabilitiesTest {
             repo.deliverReminder(ticket) { notifications.publish(it, ticket) }
             lateinit var posted: android.app.Notification
             eventually {
-                notificationManager.activeNotifications.firstOrNull { it.tag == ReminderNotifications.tag(first.id) }
+                notificationManager.activeNotifications.firstOrNull { it.tag == ReminderNotifications.tag(ticket) }
                     ?.notification?.also { posted = it } != null
             }
             assertEquals(first.name, posted.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
@@ -176,7 +176,7 @@ class NativeCapabilitiesTest {
                 action.send()
                 action.send()
                 eventually { repo.nativeSnapshot().tracker.isDone(first.id) }
-                eventually { notificationManager.activeNotifications.none { it.tag == ReminderNotifications.tag(first.id) } }
+                eventually { notificationManager.activeNotifications.none { it.tag == ReminderNotifications.tag(ticket) } }
             }
 
             eventually {
@@ -215,15 +215,16 @@ class NativeCapabilitiesTest {
         val manager = androidx.work.WorkManager.getInstance(context)
         val now = repository.nativeSnapshot().now
         val habit = repository.addHabit(uuid(), HabitInput("Native timer test", now.toLocalDate().plusDays(4)))
-        val key = "habitline-reminder/${habit.id}"
-        fun active() = manager.getWorkInfosForUniqueWork(key).get(5, TimeUnit.SECONDS)
-            .filterNot { it.state.isFinished }
+        fun active() = manager.getWorkInfosByTag(NativeWork.TIMER_TAG).get(5, TimeUnit.SECONDS)
+            .filter { work -> !work.state.isFinished && work.tags.any {
+                NativeIntents.readReminder(android.net.Uri.parse(it))?.habitId == habit.id
+            } }
         suspend fun timerFor(time: LocalTime): java.util.UUID {
             val data = repository.nativeSnapshot()
             val saved = data.tracker.habits.first { it.id == habit.id }
             val ticket = nextReminder(data.tracker, saved, data.now, true)
             requireNotNull(ticket)
-            assertEquals(time, data.tracker.reminders[habit.id]?.settings?.time)
+            assertEquals(listOf(time), data.tracker.reminders[habit.id]?.settings?.times)
             val identity = NativeIntents.reminderUri(ticket).toString()
             eventually { active().singleOrNull()?.tags?.contains(identity) == true }
             return active().single().id
@@ -265,6 +266,13 @@ class NativeCapabilitiesTest {
             repository.setArchived(habit.id, false)
             NativeWork.request(context).result.get(15, TimeUnit.SECONDS)
             timerFor(edited)
+            val ten = (0 until 10).map { LocalTime.of(it, 15) }
+            for (slots in listOf(ten, ten.take(3))) {
+                repository.saveReminder(habit.id, ReminderSettings(slots, DAILY_MASK))
+                NativeWork.request(context).result.get(15, TimeUnit.SECONDS)
+                eventually { active().size == slots.size }
+                assertEquals(slots, repository.nativeSnapshot().tracker.reminders.getValue(habit.id).settings.times)
+            }
             repository.saveReminder(habit.id, null)
             NativeWork.request(context).result.get(15, TimeUnit.SECONDS)
             eventually { active().isEmpty() }

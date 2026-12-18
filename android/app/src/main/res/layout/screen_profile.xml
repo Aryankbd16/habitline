@@ -197,7 +197,15 @@
         </LinearLayout>
 
         <!-- Local Profile & Appearance Card -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/profile_settings"
+            style="@style/Habitline.Button.Outlined"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/profile_settings" />
         <com.google.android.material.card.MaterialCardView
+            android:id="@+id/profile_form"
+            android:visibility="gone"
             style="@style/Habitline.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -71,14 +71,18 @@
                     android:layout_height="wrap_content"
                     android:text="@string/reminder_card_schedule" />
 
+                <LinearLayout
+                    android:id="@+id/time_rows"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/reminder_time"
+                    android:id="@+id/add_time"
                     style="@style/Habitline.Button.Outlined"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    app:icon="@drawable/ic_reminder"
-                    app:iconSize="16dp" />
+                    android:text="@string/add_reminder_time" />
 
                 <TextView
                     style="@style/Habitline.Caption"

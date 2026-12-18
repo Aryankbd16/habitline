@@ -215,7 +215,7 @@ function validateHabit(habit) {
   if (!Number.isInteger(habit.xpValue) || habit.xpValue < 0 || habit.xpValue > 100) throw invalid('Choose a whole-number XP reward from 0 to 100.')
   if (!validDate(habit.startDate)) throw invalid('Choose a valid start date.')
   if (!['low', 'medium', 'high'].includes(habit.priority) || typeof habit.isArchived !== 'boolean') throw invalid('Choose a valid priority and habit status.')
-  if (habit.reminderTime !== null && (typeof habit.reminderTime !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(habit.reminderTime))) throw invalid('Choose a valid reminder time.')
+  if (habit.reminderTime !== null && !require('./portable-archive.cjs').validReminderTimes(habit.reminderTime)) throw invalid('Choose up to ten distinct reminder times.')
   const freq = habit.frequency
   if (!object(freq) || (freq.type !== 'daily' && (freq.type !== 'weekly' || !Array.isArray(freq.days) ||
     !freq.days.length || !freq.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)))) throw invalid('Choose daily or select at least one weekday.')

@@ -78,12 +78,15 @@ class HabitRepository(
 
     private fun readReminders(habits: List<LocalHabit>, values: Map<String, String>): Map<String, ReminderState> =
         habits.mapNotNull { habit ->
-            val time = habit.reminderTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
-                ?: return@mapNotNull null
-            if (time.second != 0 || time.nano != 0) return@mapNotNull null
+            val stored = habit.reminderTime ?: return@mapNotNull null
             val mask = values["$REMINDER_WEEKDAYS/${habit.id}"]?.toIntOrNull()?.takeIf { it in 1..DAILY_MASK } ?: DAILY_MASK
+            val settings = runCatching {
+                ReminderSettings(stored.split(",").map(LocalTime::parse), mask)
+            }.getOrNull() ?: return@mapNotNull null
             val delivered = values["$REMINDER_DELIVERED/${habit.id}"]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            habit.id to ReminderState(ReminderSettings(time, mask), delivered)
+            val slots = values["reminder-delivered-times/${habit.id}"]?.split(",")?.map(LocalTime::parse)?.toSet()
+                ?: setOf(settings.times.first())
+            habit.id to ReminderState(settings, delivered, slots)
         }.toMap()
 
     suspend fun saveReminder(id: String, settings: ReminderSettings?) = db.withTransaction {
@@ -92,6 +95,12 @@ class HabitRepository(
         val key = "$REMINDER_WEEKDAYS/$id"
         val oldMask = dao.preference(owner, key)?.value?.toIntOrNull() ?: DAILY_MASK
         if (habit.reminderTime == settings?.storedTime && (settings == null || oldMask == settings.weekdays)) return@withTransaction
+        // Bind a version-4 delivery receipt to its original slot before editing the list.
+        val slotsKey = "reminder-delivered-times/$id"
+        if (habit.reminderTime != null && dao.preference(owner, "$REMINDER_DELIVERED/$id") != null &&
+            dao.preference(owner, slotsKey) == null) {
+            saveNativePreference(owner, slotsKey, habit.reminderTime.substringBefore(","))
+        }
         val saved = habit.copy(reminderTime = settings?.storedTime, updatedAt = clock.instant().toString())
         dao.update(saved)
         if (settings == null) dao.deletePreference(owner, key)
@@ -104,10 +113,13 @@ class HabitRepository(
         val now = clock.instant().atZone(zone())
         val state = readNative(owner, now.toLocalDate())
         if (!state.acceptsReminder(ticket, now)) return@withTransaction false
-        val through = state.reminders[ticket.habitId]?.deliveredThrough
+        val reminder = state.reminders.getValue(ticket.habitId)
+        val through = reminder.through(ticket.slot)
         if (through != null && ticket.day <= through) return@withTransaction false
         val habit = state.habits.first { it.id == ticket.habitId }
         if (!publish(habit)) return@withTransaction false
+        val slots = if (reminder.deliveredThrough == ticket.day) reminder.deliveredTimes else emptySet()
+        saveNativePreference(owner, "reminder-delivered-times/${ticket.habitId}", (slots + ticket.slot).sorted().joinToString(","))
         saveNativePreference(owner, "$REMINDER_DELIVERED/${ticket.habitId}", ticket.day.toString())
         true
     }
@@ -118,7 +130,7 @@ class HabitRepository(
         val state = readNative(owner, now.toLocalDate())
         val handled = dao.preference(owner, "$REMINDER_ACTION/${ticket.habitId}")?.value
         if (handled == ticket.day.toString() || !state.acceptsReminder(ticket, now) ||
-            state.reminders[ticket.habitId]?.deliveredThrough != ticket.day) {
+            state.reminders[ticket.habitId]?.through(ticket.slot) != ticket.day) {
             return@withTransaction false
         }
         setCompleted(ticket.habitId, ticket.day, true)
@@ -392,6 +404,7 @@ class HabitRepository(
         dao.deleteHabit(id)
         dao.deletePreference(owner, "$REMINDER_WEEKDAYS/$id")
         dao.deletePreference(owner, "$REMINDER_DELIVERED/$id")
+        dao.deletePreference(owner, "reminder-delivered-times/$id")
         dao.deletePreference(owner, "$REMINDER_ACTION/$id")
         dao.insert(Deletion(uuid(), owner, "habit", id, stamp))
         record(owner, "habit", id, "delete", mapOf("id" to id))

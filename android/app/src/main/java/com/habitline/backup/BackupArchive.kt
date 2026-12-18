@@ -129,7 +129,11 @@ internal object BackupArchive {
             "category" to bounded(60, true), "icon" to nullable(bounded(128)), "priority" to choice("low","medium","high"),
             "difficulty" to nullable(bounded(120)), "habitType" to nullable(bounded(32, true)),
             "createdAt" to time, "updatedAt" to nullable(time), "reward" to whole(0,100),
-            "reminderTime" to nullable(string { Regex("([01]\\d|2[0-3]):[0-5]\\d").matches(it) }),
+            "reminderTime" to nullable(string { value ->
+                val times = value.split(",")
+                times.size <= 10 && times.distinct().size == times.size &&
+                    times.all { Regex("([01][0-9]|2[0-3]):[0-5][0-9]").matches(it) }
+            }),
             "reminderDays" to nullable(whole(1,127)), "revisions" to list(1,1024,revision)),
         "completion" to mapOf("id" to id, "habit" to id, "day" to date, "at" to nullable(time),
             "points" to nullable(points), "xp" to nullable(whole(0,100))),

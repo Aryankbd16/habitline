@@ -518,11 +518,11 @@ test('replica habit updates preserve laptop reminders and cannot delete survivin
   const row = records.find(record => record.type === 'habit')
   const created = op(row)
   assert.equal(f.push(created)[0].outcome, 'applied')
-  f.db.prepare("UPDATE habits SET reminder_time='09:30' WHERE id=?").run(created.id)
+  f.db.prepare("UPDATE habits SET reminder_time='09:30,11:30,18:00' WHERE id=?").run(created.id)
   const edited = op({ ...row, data: { ...row.data, name: 'From Android' } },
     { kind: 'update', base: 1, baseOperationId: created.operationId })
   assert.equal(f.push(edited)[0].outcome, 'applied')
-  assert.equal(f.db.prepare('SELECT reminder_time FROM habits WHERE id=?').get(created.id).reminder_time, '09:30')
+  assert.equal(f.db.prepare('SELECT reminder_time FROM habits WHERE id=?').get(created.id).reminder_time, '09:30,11:30,18:00')
   const completion = portable.records.find(record => record.type === 'completion' && record.data.habit === created.id)
   assert.equal(f.push(op(completion))[0].outcome, 'applied')
   const removal = op({ type: 'delete', data: { entity: 'habit', id: created.id } },

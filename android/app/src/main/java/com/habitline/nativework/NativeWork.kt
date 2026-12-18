@@ -15,7 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.habitline.data.HabitRepository
-import com.habitline.data.nextReminder
+import com.habitline.data.nextReminderAt
 import com.habitline.widget.HabitWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -107,10 +107,12 @@ class NativeRefreshWorker(context: Context, parameters: WorkerParameters) : Coro
         HabitWidgetProvider.renderAll(context, widgets, native.tracker)
 
         val now = native.now
-        val desired = native.tracker.habits.mapNotNull { habit ->
-            nextReminder(native.tracker, habit, now, catchUp)?.let { ticket ->
-                val payload = NativeIntents.reminderUri(ticket).toString()
-                Timer("habitline-reminder/${habit.id}", payload, ticket.due, payload)
+        val desired = native.tracker.habits.flatMap { habit ->
+            native.tracker.reminders[habit.id]?.settings?.times.orEmpty().mapNotNull { slot ->
+                nextReminderAt(native.tracker, habit, now, catchUp, slot)?.let { ticket ->
+                    val payload = NativeIntents.reminderUri(ticket).toString()
+                    Timer("habitline-reminder/${habit.id}/$slot", payload, ticket.due, payload)
+                }
             }
         }.toMutableList()
         if (widgets.isNotEmpty()) {

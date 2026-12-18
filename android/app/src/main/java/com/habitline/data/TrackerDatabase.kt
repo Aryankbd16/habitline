@@ -12,6 +12,10 @@ import com.habitline.sync.ReplicaOutbox
 import com.habitline.sync.ReplicaState
 import com.habitline.sync.ReplicaProjectionRow
 
+// Version 4 HH:mm values are valid one-element collections in version 5.
+@androidx.room.RenameColumn(tableName = "habits", fromColumnName = "reminderTime", toColumnName = "reminderTimes")
+class ReminderTimesMigration : androidx.room.migration.AutoMigrationSpec
+
 @Database(
     entities = [
         LocalProfile::class,
@@ -39,8 +43,9 @@ import com.habitline.sync.ReplicaProjectionRow
         ReplicaProjectionRow::class,
         BackupWorkRow::class
     ],
-    version = 4,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    version = 5,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
+        AutoMigration(from = 4, to = 5, spec = ReminderTimesMigration::class)],
     exportSchema = true
 )
 abstract class TrackerDatabase : RoomDatabase() {

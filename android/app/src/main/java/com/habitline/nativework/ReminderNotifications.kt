@@ -61,7 +61,7 @@ internal class ReminderNotifications(private val context: Context) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
         return try {
-            manager.notify(tag(habit.id), NOTIFICATION_ID, notification)
+            manager.notify(tag(ticket), NOTIFICATION_ID, notification)
             true
         } catch (error: SecurityException) {
             Log.d("HabitlineReminder", "Notification access changed", error)
@@ -84,7 +84,7 @@ internal class ReminderNotifications(private val context: Context) {
     }
 
     fun dismiss(ticket: ReminderTicket) {
-        val tag = tag(ticket.habitId)
+        val tag = tag(ticket)
         val current = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.tag == tag }
         if (current?.notification?.extras?.getString(TICKET) == NativeIntents.reminderUri(ticket).toString()) {
             manager.cancel(tag, NOTIFICATION_ID)
@@ -96,6 +96,6 @@ internal class ReminderNotifications(private val context: Context) {
         internal const val NOTIFICATION_ID = 1
         private const val PREFIX = "habitline-reminder:"
         private const val TICKET = "com.habitline.reminder.ticket"
-        internal fun tag(habit: String) = PREFIX + habit
+        internal fun tag(ticket: ReminderTicket) = PREFIX + ticket.habitId + "/" + ticket.slot
     }
 }
