@@ -62,7 +62,7 @@ class NativeCapabilitiesTest {
             assertEquals(morning, data.tracker.reminders[habit.id]?.settings)
             val stale = requireNotNull(nextReminder(data.tracker, current, data.now, true))
 
-            val updated = ReminderSettings(LocalTime.of(9, 0), 1 shl 1)
+            val updated = ReminderSettings(listOf(LocalTime.of(9, 0), LocalTime.of(9, 15)), 1 shl 1)
             repository.saveReminder(habit.id, updated)
             assertFalse(repository.deliverReminder(stale) { error("A changed reminder must never publish") })
             data = repository.nativeSnapshot()
@@ -75,6 +75,17 @@ class NativeCapabilitiesTest {
             assertFalse(repository.deliverReminder(ticket) { published++; true })
             assertEquals(1, published)
 
+            db.close()
+            db = open()
+            repository = HabitRepository(context, db, clock, preferences) { ZoneOffset.UTC }
+            data = repository.nativeSnapshot()
+            assertEquals(updated, data.tracker.reminders[habit.id]?.settings)
+            val secondSlot = requireNotNull(nextReminder(data.tracker, edited, data.now, true))
+            assertEquals(updated.times.last(), secondSlot.slot)
+            assertTrue(repository.deliverReminder(secondSlot) { published++; true })
+            assertFalse(repository.deliverReminder(ticket) { published++; true })
+            assertFalse(repository.deliverReminder(secondSlot) { published++; true })
+            assertEquals(2, published)
             assertTrue(repository.completeFromReminder(ticket))
             assertFalse(repository.completeFromReminder(ticket))
             assertEquals(1, repository.snapshot().progress.events.count { it.kind == "award" })
