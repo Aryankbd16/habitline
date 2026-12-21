@@ -371,6 +371,79 @@ class NativeCapabilitiesTest {
         assertFalse(output.contains("Exception") || output.contains("Unknown command"))
     }
 
+    @Test fun focusWidgetPickerAndHostRenderEachSelection(): Unit = runBlocking {
+        val repository = HabitRepository(context)
+        val manager = AppWidgetManager.getInstance(context)
+        val host = AppWidgetHost(context, 742)
+        val day = repository.nativeSnapshot().now.toLocalDate()
+        val first = repository.addHabit(uuid(), HabitInput("Focus Run", day, quantity = "2", unit = "km"))
+        val second = repository.addHabit(uuid(), HabitInput("Focus Read", day))
+        val goal = uuid()
+        val challenge = uuid()
+        val selections = listOf(
+            Triple(com.habitline.widget.SingleHabitWidget::class.java, first.id, first.name),
+            Triple(com.habitline.widget.SingleHabitWidget::class.java, second.id, second.name),
+            Triple(com.habitline.widget.ActiveGoalWidget::class.java, goal, "Focus Goal"),
+            Triple(com.habitline.widget.ActiveChallengeWidget::class.java, challenge, "Focus Challenge"))
+        suspend fun pressText(text: String) {
+            var bounds: android.graphics.Rect? = null
+            eventually {
+                val node = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)
+                    ?.firstOrNull { it.text?.toString()?.equals(text, ignoreCase = true) == true && it.isVisibleToUser }
+                bounds = node?.let { android.graphics.Rect().apply { it.getBoundsInScreen(this) } }
+                bounds?.isEmpty == false
+            }
+            val rect = requireNotNull(bounds)
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    rect.exactCenterX(), rect.exactCenterY(), 0)
+                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                instrumentation.uiAutomation.injectInputEvent(event, true)
+                event.recycle()
+            }
+        }
+        try {
+            repository.saveGoal(goal,false,GoalInput("Focus Goal","Stay active",2,day,day.plusDays(3),setOf(first.id)))
+            repository.saveChallenge(challenge,false,ChallengeInput("Focus Challenge","",2,day,day.plusDays(3),ChallengeMode.COUNT,setOf(first.id)))
+            instrumentation.runOnMainSync { host.startListening() }
+            for ((index, selection) in selections.withIndex()) {
+                val (provider, key, title) = selection
+                val widget = host.allocateAppWidgetId()
+                assertTrue(manager.bindAppWidgetIdIfAllowed(widget, ComponentName(context, provider)))
+                manager.updateAppWidgetOptions(widget, Bundle().apply {
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, if (index % 2 == 0) 96 else 180)
+                })
+                val intent = Intent(context, com.habitline.ui.FocusWidgetConfigActivity::class.java)
+                    .setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widget)
+                ActivityScenario.launch<com.habitline.ui.FocusWidgetConfigActivity>(intent).use { scenario ->
+                    pressText(title)
+                    pressText("Use widget")
+                    eventually { scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED }
+                }
+                assertEquals(key, com.habitline.widget.FocusWidgets.preferences(context).getString(widget.toString(),null))
+                lateinit var view: android.appwidget.AppWidgetHostView
+                instrumentation.runOnMainSync { view = host.createView(context,widget,manager.getAppWidgetInfo(widget)) }
+                eventually {
+                    var matches = false
+                    instrumentation.runOnMainSync {
+                        matches = view.findViewById<TextView>(R.id.focus_name)?.text?.toString() == title &&
+                            view.findViewById<TextView>(R.id.focus_details)?.visibility ==
+                                (if (index % 2 == 0) android.view.View.GONE else android.view.View.VISIBLE)
+                    }
+                    matches
+                }
+            }
+        } finally {
+            host.stopListening()
+            host.deleteHost()
+            repository.deleteTarget(goal,false)
+            repository.deleteTarget(challenge,true)
+            repository.deleteHabit(first.id)
+            repository.deleteHabit(second.id)
+        }
+    }
+
     private fun configure(widget: Int, habit: LocalHabit) {
         val intent = Intent(context, WidgetConfigActivity::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget)

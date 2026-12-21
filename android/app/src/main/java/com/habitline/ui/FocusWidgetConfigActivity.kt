@@ -33,22 +33,38 @@ class FocusWidgetConfigActivity : AppCompatActivity() {
                     MaterialAlertDialogBuilder(this@FocusWidgetConfigActivity).setTitle(item.name)
                         .setMessage(item.status).setNegativeButton("Cancel") { _, _ -> finish() }
                         .setOnCancelListener { finish() }.setPositiveButton("Use widget") { _, _ ->
-                            lifecycleScope.launch {
-                                val context = this@FocusWidgetConfigActivity
-                                val state = repository.widgetSnapshot()
-                                if (FocusWidgets.instances(context)[id] == kind && FocusWidgets.items(kind,state).any { it.id == item.id } &&
-                                    withContext(Dispatchers.IO) { FocusWidgets.preferences(context).edit().putString(id.toString(),item.id).commit() }) {
-                                    FocusWidgets.render(context, mapOf(id to kind), state)
-                                    NativeWork.request(context)
-                                    setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
-                                }
-                                finish()
-                            }
+                            saveSelection(repository, id, kind, item.id)
                         }.show()
                 }
                 dialog.show()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
+                finish()
+            }
+        }
+    }
+
+    private fun saveSelection(repository: HabitRepository, id: Int, kind: String, selected: String) {
+        lifecycleScope.launch {
+            try {
+                val context = this@FocusWidgetConfigActivity
+                val state = repository.widgetSnapshot()
+                if (FocusWidgets.instances(context)[id] != kind || FocusWidgets.items(kind, state).none { it.id == selected }) {
+                    return@launch
+                }
+                val saved = withContext(Dispatchers.IO) {
+                    FocusWidgets.preferences(context).edit().putString(id.toString(), selected).commit()
+                }
+                if (saved) {
+                    FocusWidgets.render(context, mapOf(id to kind), state)
+                    NativeWork.request(context)
+                    setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                android.widget.Toast.makeText(this@FocusWidgetConfigActivity, com.habitline.R.string.widget_save_error,
+                    android.widget.Toast.LENGTH_LONG).show()
+            } finally {
                 finish()
             }
         }

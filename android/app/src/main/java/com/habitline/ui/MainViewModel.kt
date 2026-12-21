@@ -84,7 +84,9 @@ internal class MainViewModel(application: Application, private val saved: SavedS
         set(value) { saved["reportHabit"] = value }
     val targetDraft: Bundle? get() = saved["targetDraft"]
 
-    fun appendTarget(id: String, previous: String?, version: com.habitline.data.TargetVersion) = mutate(widgets = true) {
+    fun appendTarget(id: String, previous: String?, version: com.habitline.data.TargetVersion) = mutate(widgets = true, success = {
+        if (route.value == "editor") closeEditor()
+    }) {
         repository.appendTarget(id, previous, version)
     }
 

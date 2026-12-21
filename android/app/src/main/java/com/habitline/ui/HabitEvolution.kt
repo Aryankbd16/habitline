@@ -16,27 +16,43 @@ import java.math.RoundingMode
 import java.time.LocalDate
 import java.util.UUID
 
-internal fun evolutionTimeline(versions: List<TargetVersion>, today: LocalDate): String {
+internal fun MainActivity.evolutionTimeline(versions: List<TargetVersion>, today: LocalDate): CharSequence {
     if (versions.isEmpty()) return "No measured target recorded yet."
     val current = versions.lastOrNull { it.from <= today.toString() }
     val original = versions.first()
-    val lines = versions.mapIndexed { i, v ->
-        val end = versions.getOrNull(i + 1)?.let { LocalDate.parse(it.from).minusDays(1).display() }
-        val status = when {
-            v.from > today.toString() -> "Upcoming"
-            v == current -> "Current"
-            else -> "Previous"
+    val timeline = android.text.SpannableStringBuilder()
+    if (current != null && current != original) {
+        val changes = versions.indexOf(current)
+        timeline.append("$changes " + (if (changes == 1) "upgrade" else "upgrades"))
+        if (current.unit == original.unit) {
+            val first = original.quantity.toBigDecimal()
+            val delta = current.quantity.toBigDecimal() - first
+            val percent = delta.multiply(100.toBigDecimal()).divide(first, 1, RoundingMode.HALF_UP)
+            val sign = if (delta.signum() > 0) "+" else ""
+            timeline.append(" · $sign${delta.stripTrailingZeros().toPlainString()} ${current.unit} ($sign$percent%)")
         }
-        val period = LocalDate.parse(v.from).display() + (end?.let { " – $it" } ?: " onward")
-        "V${i + 1} · $status · ${v.name}\n${v.label} · $period" + if (v.note.isBlank()) "" else "\n${v.note}"
-    }.reversed()
-    val summary = if (current != null && current != original && current.unit == original.unit) {
-        val first = original.quantity.toBigDecimal()
-        val delta = current.quantity.toBigDecimal() - first
-        val percent = delta.multiply(100.toBigDecimal()).divide(first, 1, RoundingMode.HALF_UP)
-        "Change since V1 · ${delta.stripTrailingZeros().toPlainString()} ${current.unit} ($percent%)\n\n"
-    } else ""
-    return summary + lines.joinToString("\n\n")
+        timeline.append("\n\n")
+    }
+    for (i in versions.indices.reversed()) {
+        val version = versions[i]
+        val start = LocalDate.parse(version.from)
+        val end = versions.getOrNull(i + 1)?.let { LocalDate.parse(it.from).minusDays(1) }
+        val status = when { start > today -> "Upcoming"; version == current -> "Current"; else -> "Previous" }
+        val header = timeline.length
+        timeline.append("V${i + 1} · $status · ${version.name}")
+        timeline.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), header, timeline.length,
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (version == current) timeline.setSpan(android.text.style.ForegroundColorSpan(getColor(com.habitline.R.color.completed_indicator)),
+            header, timeline.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        timeline.append("\n${version.label} · ${start.display()}")
+        if (end != null) {
+            val days = java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1
+            timeline.append(" – ${end.display()} ($days " + (if (days == 1L) "day)" else "days)"))
+        } else timeline.append(" onward")
+        if (version.note.isNotBlank()) timeline.append("\n${version.note}")
+        if (i != 0) timeline.append("\n\n")
+    }
+    return timeline
 }
 
 internal fun MainActivity.showUpgrade(habit: LocalHabit, state: TrackerSnapshot) {

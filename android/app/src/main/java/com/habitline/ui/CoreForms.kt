@@ -207,11 +207,14 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
                     .setNegativeButton(R.string.cancel, null).show()
             }
         }
-        binding.editorUpgrade.isEnabled = !busy && model.editor?.getBoolean("dirty") != true
+        binding.editorUpgrade.isEnabled = !busy
         binding.editorUpgrade.setOnClickListener {
             snapshot.habits.find { it.id == initial.getString("id") }?.let { habit ->
-                model.closeEditor()
-                showUpgrade(habit, snapshot)
+                if (model.editor?.getBoolean("dirty") == true) {
+                    android.widget.Toast.makeText(this, "Save your edits before changing the target.", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    showUpgrade(habit, snapshot)
+                }
             }
         }
         binding.saveHabit.isEnabled = !busy
