@@ -58,8 +58,10 @@ def verify_signer(output, expected):
     require(digests[0].lower() == expected, "Certificate mismatch")
     require("CN=Android Debug" not in output, "Debug certificate")
     schemes = [line for line in output.splitlines() if line.startswith("Verified using ")]
-    require(any(line.startswith("Verified using v2 ") and line.endswith(": true") for line in schemes),
-            "Missing v2 signature")
+    for version in ("v2", "v3"):
+        result = [line for line in schemes if line.startswith(f"Verified using {version} ")]
+        require(len(result) == 1 and result[0].endswith(": true"),
+                f"APK Signature Scheme {version} is missing or invalid")
     return schemes
 
 
@@ -123,7 +125,9 @@ def sign(target, entry, probe=False):
 
     def tool(*args):
         result = subprocess.run([sdk / args[0], *args[1:]], capture_output=True, text=True)
-        require(result.returncode == 0, args[0] + " " + args[1] + " failed")
+        failure = ("APK signature verification failed; valid v2 and v3 signatures are required"
+                   if args[:2] == ("apksigner", "verify") else args[0] + " " + args[1] + " failed")
+        require(result.returncode == 0, failure)
         return result.stdout
 
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:

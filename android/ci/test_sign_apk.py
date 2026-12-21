@@ -11,6 +11,13 @@ import local_sign
 import release_evidence as evidence
 
 
+def signer_output(v2="true", v3="true"):
+    return "\n".join(["Number of signers: 1",
+                      f"Signer #1 certificate SHA-256 digest: {gate.PRODUCTION}",
+                      *(f"Verified using {version} scheme (APK Signature Scheme {version}): {result}"
+                        for version, result in (("v2", v2), ("v3", v3)) if result is not None)])
+
+
 class SigningPolicy(unittest.TestCase):
     def setUp(self):
         self.registry = json.loads(gate.REGISTRY.read_text())
@@ -21,9 +28,7 @@ class SigningPolicy(unittest.TestCase):
         ])
 
     def test_wrong_pin_prevents_publication(self):
-        output = ("Number of signers: 1\nVerified using v2 scheme (APK Signature Scheme v2): true\n"
-                  "Signer #1 certificate SHA-256 digest: " + gate.PRODUCTION)
-        self.assertTrue(gate.verify_signer(output, gate.PRODUCTION))
+        output = signer_output()
         with self.assertRaisesRegex(ValueError, "Certificate mismatch"):
             gate.verify_signer(output, "0" * 64)
         with self.assertRaises(ValueError):
@@ -31,6 +36,16 @@ class SigningPolicy(unittest.TestCase):
         self.entry["sha256"] = "0" * 64
         with self.assertRaises(ValueError):
             gate.identity("production", self.registry)
+
+    def test_both_signature_schemes_must_pass(self):
+        self.assertEqual(len(gate.verify_signer(signer_output(), gate.PRODUCTION)), 2)
+        for scheme in ("v2", "v3"):
+            for result in ("false", None):
+                with self.subTest(scheme=scheme, result=result), self.assertRaisesRegex(
+                        ValueError, f"APK Signature Scheme {scheme} is missing or invalid"):
+                    gate.verify_signer(signer_output(**{scheme: result}) +
+                                       "\nVerified using v3.1 scheme (APK Signature Scheme v3.1): true",
+                                       gate.PRODUCTION)
 
     def test_hosted_production_does_not_depend_on_local_backup_status(self):
         self.entry.update(storeVerified=False, restoredBackups=[])

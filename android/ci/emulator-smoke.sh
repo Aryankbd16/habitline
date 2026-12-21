@@ -70,29 +70,94 @@ if [[ "$actual_api" != "$api" ]]; then
   exit 1
 fi
 adb shell wm dismiss-keyguard
-if [[ -n "${RELEASE_UPDATE_CURRENT_CODE:-}" ]]; then
-  installed_code() {
-    adb shell dumpsys package "${RELEASE_UPDATE_PACKAGE:-com.habitline}" | tr -d '\r' | sed -n 's/^ *versionCode=\([0-9]*\) .*/\1/p'
+
+installed_release_code() {
+  adb shell dumpsys package "${RELEASE_UPDATE_PACKAGE:-com.habitline}" | tr -d '\r' |
+    sed -n 's/^ *versionCode=\([0-9]*\) .*/\1/p'
+}
+
+if [[ "${HABITLINE_PRODUCTION_UPGRADE:-}" == true ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted || "$api" != 34 ]]; then
+    echo 'The Production upgrade must run on the disposable hosted API 34 emulator.' >&2
+    exit 1
+  fi
+  if [[ "${RELEASE_UPDATE_PACKAGE:-}" != com.habitline ||
+        "${RELEASE_UPDATE_PREVIOUS_CODE:-}" != 9 || "${RELEASE_UPDATE_CURRENT_CODE:-}" != 10 ]]; then
+    echo 'The Production upgrade requires com.habitline code 9 as its baseline and code 10 as its candidate.' >&2
+    exit 1
+  fi
+
+  upgrade_fixture=$(mktemp -d "$RUNNER_TEMP/habitline-production-upgrade.XXXXXX")
+  upgrade_fixture_pid=''
+  upgrade_bridge_added=false
+  cleanup_production_upgrade() {
+    local status=$?
+    trap - EXIT
+    if [[ -n "$upgrade_fixture_pid" ]]; then stop_log_writer "$upgrade_fixture_pid"; fi
+    if [[ "$upgrade_bridge_added" == true ]] && ! sudo ip addr del 10.0.2.2/32 dev lo; then
+      echo 'Could not remove the temporary emulator host IP alias.' >&2
+      if (( status == 0 )); then status=1; fi
+    fi
+    stop_log_writer "$emulator_pid"
+    if ! rm -rf -- "$upgrade_fixture"; then
+      echo 'Could not remove the disposable pairing fixture directory.' >&2
+      if (( status == 0 )); then status=1; fi
+    fi
+    exit "$status"
   }
+  trap cleanup_production_upgrade EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  adb shell wm size 1080x1920
+  adb shell wm density 360
+  adb shell settings put secure show_ime_with_hard_keyboard 0
+  adb shell settings put system screen_off_timeout 1800000
+  adb install release/previous.apk
+  if [[ "$(installed_release_code)" != "$RELEASE_UPDATE_PREVIOUS_CODE" ]]; then
+    echo 'Installed Production baseline is not version code 9.' >&2
+    exit 1
+  fi
+  node android/ci/production-upgrade-seed.cjs "$upgrade_fixture/HabitlineUpgradeSeed.habitline"
+  python3 -B android/ci/production_upgrade_smoke.py seed "$upgrade_fixture"
+
+  adb shell svc wifi enable
+  # The emulator routes 10.0.2.2 to host loopback. The fixture relays TCP to
+  # its actual listener with that IP in the offer and the server certificate.
+  sudo ip addr add 10.0.2.2/32 dev lo
+  upgrade_bridge_added=true
+  HABITLINE_TEST_EMULATOR_ALIAS=10.0.2.2 node --test android/ci/pairing-relay.test.cjs
+  node android/ci/pairing-fixture.cjs "$upgrade_fixture" --release-upgrade > "$upgrade_fixture/pairing.log" 2>&1 &
+  upgrade_fixture_pid=$!
+  if ! timeout 25 bash -c 'until [[ -s "$1/ready.json" ]]; do kill -0 "$2" || exit 1; sleep 1; done' \
+      bash "$upgrade_fixture" "$upgrade_fixture_pid"; then
+    echo 'The isolated Production pairing fixture did not start.' >&2
+    exit 1
+  fi
+  python3 -B android/ci/production_upgrade_smoke.py pair "$upgrade_fixture"
+
+  adb shell am force-stop com.habitline
+  adb install -r release/current.apk
+  if [[ "$(installed_release_code)" != "$RELEASE_UPDATE_CURRENT_CODE" ]]; then
+    echo 'Installed Production candidate is not version code 10.' >&2
+    exit 1
+  fi
+  python3 -B android/ci/production_upgrade_smoke.py verify "$upgrade_fixture"
+  echo 'API 34 Production upgraded in place from code 9 to 10 with tracker, reminders, profile, and pairing intact.' >> "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
+
+if [[ -n "${RELEASE_UPDATE_CURRENT_CODE:-}" ]]; then
   if [[ -n "${RELEASE_UPDATE_PREVIOUS_CODE:-}" ]]; then
     adb install release/previous.apk
-    test "$(installed_code)" = "$RELEASE_UPDATE_PREVIOUS_CODE"
-    if [[ "${RELEASE_UPDATE_PACKAGE:-com.habitline}" == com.habitline && "$RELEASE_UPDATE_PREVIOUS_CODE" == 9 ]]; then
-      adb shell am start -W -n com.habitline/com.habitline.ui.MainActivity
-      python3 -c 'import sys; sys.path.insert(0,"android/ci"); from stage_c_smoke import tap,input_text,find; tap("fabAdd",scroll=True); input_text("input_name","UpgradeHistory","UpgradeHistory"); tap("save_habit",scroll=True); tap("checkButton",selected="false",enabled="true",scroll=True); find("daily_percent",text="100%",scroll="up"); tap("nav_profile"); tap("profile_settings",scroll=True); input_text("profile_name","UpgradeCheck","UpgradeCheck",scroll=True); tap("save_profile",scroll=True); find("profile_hero_name",text="UpgradeCheck",scroll="up")'
-      adb shell am force-stop com.habitline
-    fi
+    test "$(installed_release_code)" = "$RELEASE_UPDATE_PREVIOUS_CODE"
     adb install -r release/current.apk
-    if [[ "${RELEASE_UPDATE_PACKAGE:-com.habitline}" == com.habitline && "$RELEASE_UPDATE_PREVIOUS_CODE" == 9 ]]; then
-      adb shell am start -W -n com.habitline/com.habitline.ui.MainActivity
-      python3 -c 'import sys; sys.path.insert(0,"android/ci"); from stage_c_smoke import tap,find; find("habitName",text="⭐ UpgradeHistory",scroll=True); find("checkButton",selected="true"); tap("nav_profile"); find("profile_hero_name",text="UpgradeCheck")'
-    fi
     result="updated in place from code $RELEASE_UPDATE_PREVIOUS_CODE to"
   else
     adb install release/current.apk
     result="installed fresh at"
   fi
-  test "$(installed_code)" = "$RELEASE_UPDATE_CURRENT_CODE"
+  test "$(installed_release_code)" = "$RELEASE_UPDATE_CURRENT_CODE"
   echo "API $api ${RELEASE_UPDATE_PACKAGE:-com.habitline} $result code $RELEASE_UPDATE_CURRENT_CODE." >> "$GITHUB_STEP_SUMMARY"
   exit 0
 fi

@@ -11,9 +11,9 @@ const { syncDomain } = require('../../server/sync-domain.cjs')
 const { syncStore } = require('../../server/sync-store.cjs')
 const { syncReconciliation } = require('../../server/sync-reconciliation.cjs')
 const { captureTrackerWrite } = require('../../server/sync-capture.cjs')
+const { HOST_LOOPBACK, EMULATOR_HOST_ALIAS, bridgeEmulatorPorts, verifyEnrollmentRelay } = require('./pairing-relay.cjs')
 
 const DAY = 86_400_000
-const local = { name: 'Disposable emulator bridge', ip: '127.0.0.1', prefix: 24 }
 const account = 'emulator-fixture'
 const legacyAccount = 'emulator-legacy'
 
@@ -28,7 +28,8 @@ function observeDeviceTls(server) {
   server.on('secureConnection', socket => report('secure-connection', socket))
 }
 
-async function main(directory) {
+async function main(directory, releaseUpgrade) {
+  const local = { name: 'Disposable emulator bridge', ip: releaseUpgrade ? EMULATOR_HOST_ALIAS : HOST_LOOPBACK, prefix: 24 }
   const db = new Database(path.join(directory, 'emulator-pairing.db'))
   db.pragma('foreign_keys=ON')
   db.exec(await fs.readFile(path.join(__dirname, '../../tests/fixtures/laptop-stage-e.sql'), 'utf8'))
@@ -42,6 +43,7 @@ async function main(directory) {
   const store = syncStore(db, { apply: syncDomain(db, backup) })
   const review = syncReconciliation(db, store, backup)
   let now = Date.now() - 6 * DAY
+  const clock = releaseUpgrade ? Date.now : () => now
   let failNextPush = false
   let failNextPull = false
   const handlers = { ...store, ...review,
@@ -62,10 +64,10 @@ async function main(directory) {
     return handler(...args)
   }]))
   const newService = () => pairingService({
-    db, dataDir: directory, clock: () => now, devicePort: 0, observeDeviceTls, sync,
+    db, dataDir: directory, clock, devicePort: 0, observeDeviceTls, sync,
     adapter: {
       list: async () => [local], present: () => true,
-      permits: (_, remote) => remote === '127.0.0.1',
+      permits: (_, remote) => remote === HOST_LOOPBACK,
     },
   })
   const selection = { name: local.name, ip: local.ip }
@@ -80,18 +82,37 @@ async function main(directory) {
   const payload = decodeOffer(manual)
   const legacy = await service.start(legacyAccount)
   const legacyPayload = decodeOffer(legacy.manual)
-  const authority = await loadAuthorities(path.join(directory, 'pairing-identity'), now)
-  const tls = await serverCertificate(authority.server, local.ip, now)
+  const closeRelays = releaseUpgrade ? await bridgeEmulatorPorts([payload.pair, payload.device]) : null
+  const authority = await loadAuthorities(path.join(directory, 'pairing-identity'), clock())
+  if (releaseUpgrade) {
+    // pairingService issues the enrollment certificate for local.ip. Check
+    // the actual leaf through the relay before advertising fixture readiness.
+    if (payload.ip !== local.ip) throw new Error('Pairing offer IP differs from the fixture listener')
+    await verifyEnrollmentRelay(payload.pair, payload.ip, authority.server.pem).catch(error => {
+      throw new Error('Pairing enrollment TLS did not verify for the advertised IP', { cause: error })
+    })
+  }
+  const controlTls = await serverCertificate(authority.server, HOST_LOOPBACK, clock())
   const wrongSan = await serverCertificate(authority.server, '127.0.0.2', now)
   // This controller exists only in CI on a loopback fixture database.
   // It drives the real administrator methods after the test device supplies its comparison code.
-  const control = https.createServer({ ...tls, minVersion: 'TLSv1.2' }, async (req, res) => {
+  const control = https.createServer({ ...controlTls, minVersion: 'TLSv1.2' }, async (req, res) => {
     const reply = (status, body) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify(body))
     }
     try {
       if (req.method === 'GET' && req.url === '/offer') return reply(200, payload)
+      if (releaseUpgrade && req.method === 'GET' && req.url === '/upgrade-pairing') {
+        const { devices, offers } = await service.summary(account)
+        const currentCertificate = db.prepare("SELECT fingerprint FROM pairing_certificates WHERE device=? AND state='current'")
+        return reply(200, {
+          pending: offers.find(item => item.id === offer.id && item.state === 'awaiting')?.claim ?? null,
+          devices: devices.map(device => ({
+            ...device, certificateFingerprint: currentCertificate.get(device.id)?.fingerprint ?? null,
+          })),
+        })
+      }
       if (req.method === 'GET' && req.url === '/legacy-offer') return reply(200, legacyPayload)
       if (req.method !== 'POST') return reply(404, {})
       const parts = []
@@ -185,7 +206,7 @@ async function main(directory) {
   control.headersTimeout = 8000
   await new Promise((resolve, reject) => {
     control.once('error', reject)
-    control.listen(0, local.ip, resolve)
+    control.listen(0, HOST_LOOPBACK, resolve)
   })
   const ready = {
     control: control.address().port, pairing: payload.pair, device: payload.device,
@@ -195,11 +216,14 @@ async function main(directory) {
   await fs.rename(path.join(directory, 'ready.tmp'), path.join(directory, 'ready.json'))
   process.once('SIGTERM', () => {
     service.close()
+    closeRelays?.()
     control.closeAllConnections()
     control.close(() => { db.close() })
   })
 }
-main(process.argv[2]).catch(() => {
-  console.error('Pairing TLS fixture could not start')
-  process.exitCode = 1
+main(process.argv[2], process.argv[3] === '--release-upgrade').catch(error => {
+  const message = 'Pairing enrollment TLS did not verify for the advertised IP'
+  console.error(error.message === message ? message : 'Pairing TLS fixture could not start')
+  // Stop any listeners opened before startup failed. The runner owns the IP alias.
+  process.exit(1)
 })

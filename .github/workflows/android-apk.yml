@@ -60,6 +60,7 @@ jobs:
     outputs:
       version: ${{ steps.inspect.outputs.version }}
       code: ${{ steps.inspect.outputs.code }}
+      regression_passed: ${{ steps.android_gate.outputs.passed }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -73,6 +74,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test signing policy and check requested identity
+        id: signing_policy
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
@@ -209,6 +211,7 @@ jobs:
           exit "$status"
 
       - name: Preserve Habitline Preview screen evidence
+        id: preview_evidence
         if: steps.preview.outcome == 'success' && steps.api34.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -217,6 +220,7 @@ jobs:
           if-no-files-found: error
 
       - name: Run Android unit tests and lint
+        id: unit_lint
         if: ${{ !cancelled() && !inputs.verify_production_credentials && steps.inspect.outcome == 'success' }}
         working-directory: android
         run: |
@@ -224,21 +228,26 @@ jobs:
           ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug 2>&1 | tee checks.log
 
       - name: Test native capabilities, backups, and Keystore pairing on API 26
+        id: api26
         if: ${{ !cancelled() && !inputs.verify_production_credentials && steps.inspect.outcome == 'success' }}
         env:
           HABITLINE_EMULATOR_API: 26
         run: bash android/ci/emulator-smoke.sh 2>&1 | tee android/emulator-api26.log
 
-      - name: Build unsigned release candidate
-        if: inputs.signed_release || inputs.verify_production_credentials
-        working-directory: android
+      - name: Require completed Android regression checks
+        id: android_gate
+        if: '!inputs.verify_production_credentials'
+        env:
+          ANDROID_RESULTS: ${{ format('{0} {1} {2} {3} {4} {5} {6}', steps.signing_policy.outcome, steps.inspect.outcome, steps.preview.outcome, steps.api34.outcome, steps.preview_evidence.outcome, steps.unit_lint.outcome, steps.api26.outcome) }}
         run: |
-          ./gradlew --no-daemon -PunsignedCandidate=true --stacktrace :app:assembleRelease 2>&1 | tee release.log
-          mkdir -p "$RUNNER_TEMP/candidates"
-          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/candidates/current.apk"
+          if [[ "$ANDROID_RESULTS" != 'success success success success success success success' ]]; then
+            echo 'A required Android regression check did not complete successfully.' >&2
+            exit 1
+          fi
+          echo 'passed=true' >> "$GITHUB_OUTPUT"
 
-      - name: Stage unsigned candidate for signing
-        if: inputs.signed_preview2 || inputs.signed_release || inputs.verify_production_credentials
+      - name: Stage unsigned Preview 2 candidate for signing
+        if: inputs.signed_preview2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: unsigned-candidate-${{ steps.inspect.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -287,6 +296,8 @@ jobs:
   web-regressions:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      regression_passed: ${{ steps.web_gate.outputs.passed }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -303,6 +314,7 @@ jobs:
           npm ci
           npm ci --prefix web
       - name: Run web and backend regressions
+        id: backend
         run: |
           fixtures="$RUNNER_TEMP/habitline-web-fixtures"
           node tests/fixtures/seed-legacy-databases.cjs "$fixtures"
@@ -325,13 +337,26 @@ jobs:
           fi
           [[ -x "$sandbox" && "$(stat -c '%u:%g %a' "$sandbox")" == '0:0 4755' ]]
       - name: Run browser regression
+        id: browser
         run: |
           EDGE_EXE=$(command -v microsoft-edge)
           "$EDGE_EXE" --version
           EDGE_EXE="$EDGE_EXE" node tests/stage2-browser.cjs
       - name: Build production web
+        id: web_build
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
         run: npm --prefix web run build
+
+      - name: Require completed web regression checks
+        id: web_gate
+        env:
+          WEB_RESULTS: ${{ format('{0} {1} {2}', steps.backend.outcome, steps.browser.outcome, steps.web_build.outcome) }}
+        run: |
+          if [[ "$WEB_RESULTS" != 'success success success' ]]; then
+            echo 'A required web regression check did not complete successfully.' >&2
+            exit 1
+          fi
+          echo 'passed=true' >> "$GITHUB_OUTPUT"
 
   sign:
     concurrency: habitline-production-signing
@@ -339,25 +364,57 @@ jobs:
     needs: [build, web-regressions]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      BUILD_TOOLS: 34.0.0
     permissions:
       contents: read
       actions: read
       deployments: read
     environment: android-release
     steps:
+      - name: Require regression approval before signing
+        if: inputs.signed_release
+        env:
+          ANDROID_PASSED: ${{ needs.build.outputs.regression_passed }}
+          WEB_PASSED: ${{ needs.web-regressions.outputs.regression_passed }}
+        run: |
+          if [[ "$ANDROID_PASSED" != true || "$WEB_PASSED" != true ]]; then
+            echo 'Production signing requires successful Android and web regression checks.' >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           sparse-checkout: |
-            android/ci
+            android
             docs
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: unsigned-candidate-${{ needs.build.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: candidate
+            server
+            shared
+            tests/fixtures
 
-      - name: Prepare signing tools
-        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0"'
+      - name: Verify checkout matches the workflow SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Prepare Production build and signing tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' "build-tools;$BUILD_TOOLS" 'platform-tools'
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: inputs.signed_release
+        with:
+          node-version: '22'
+      - name: Install locked pairing fixture dependencies
+        if: inputs.signed_release
+        run: npm ci --omit=dev
+
+      - name: Build unsigned Production candidate on the signing runner
+        run: |
+          android/gradlew -p android --no-daemon -PunsignedCandidate=true --stacktrace :app:assembleRelease
+          mkdir candidate
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk candidate/current.apk
 
       - name: Sign and verify release APK
         id: signed
@@ -373,14 +430,25 @@ jobs:
         run: python3 android/ci/sign_apk.py production ${{ inputs.verify_production_credentials && '--probe' || '' }}
 
       - name: Test signed production installation or update on an isolated API 34 emulator
+        id: production_upgrade
         if: steps.signed.outputs.signed_apk == 'true'
         env:
+          HABITLINE_PRODUCTION_UPGRADE: 'true'
+          RELEASE_UPDATE_PACKAGE: com.habitline
           RELEASE_UPDATE_PREVIOUS_CODE: ${{ steps.signed.outputs.previous_code }}
           RELEASE_UPDATE_CURRENT_CODE: ${{ needs.build.outputs.code }}
         run: bash android/ci/emulator-smoke.sh
 
+      - name: Verify checksum of the tested Production APK
+        id: production_checksum
+        if: steps.production_upgrade.outcome == 'success'
+        run: |
+          digest=$(python3 -c 'import json; print(json.load(open("release/evidence.json"))["apkSHA256"])')
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  release/current.apk\n' "$digest" | sha256sum --check
+
       - name: Preserve public signing evidence
-        if: success() && !inputs.verify_production_credentials
+        if: success() && steps.production_checksum.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: production-signing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
@@ -388,7 +456,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish approved APK
-        if: success() && steps.signed.outputs.publish == 'true'
+        if: success() && inputs.signed_release && steps.signed.outputs.publish == 'true' && steps.production_upgrade.outcome == 'success' && steps.production_checksum.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: habitline-production-${{ needs.build.outputs.version }}-code${{ needs.build.outputs.code }}-${{ github.run_id }}-${{ github.run_attempt }}
