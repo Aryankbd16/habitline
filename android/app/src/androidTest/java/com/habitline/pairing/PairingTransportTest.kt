@@ -373,16 +373,23 @@ class PairingTransportTest {
             addProperty("expires", System.currentTimeMillis() + 90_000)
         }
         val code = OFFER_PREFIX + encode(qrPayload.toString().encodeToByteArray())
-        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(code, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0)
+        fun decodeImage(value: String, hint: com.google.zxing.DecodeHintType): String {
+            val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(value, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0)
         // Render whole modules at a fixed sampling density regardless of offer size.
-        val width = matrix.width * 8
-        val pixels = IntArray(width * width) { i ->
-            if (matrix[(i % width) / 8, (i / width) / 8]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            val width = matrix.width * 8
+            val pixels = IntArray(width * width) { i ->
+                if (matrix[(i % width) / 8, (i / width) / 8]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            }
+            val bitmap = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(
+                com.google.zxing.RGBLuminanceSource(width, width, pixels)))
+            return com.google.zxing.qrcode.QRCodeReader().decode(bitmap, mapOf(hint to true)).text
         }
-        val bitmap = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(
-            com.google.zxing.RGBLuminanceSource(width, width, pixels)))
-        val scanned = PairOffer.parse(com.google.zxing.qrcode.QRCodeReader().decode(bitmap,
-            mapOf(com.google.zxing.DecodeHintType.TRY_HARDER to true)).text)
+        val detectorSample = "Habitline camera decoder fixture"
+        assertEquals(detectorSample, decodeImage(detectorSample, com.google.zxing.DecodeHintType.TRY_HARDER))
+        val decoded = decodeImage(code, com.google.zxing.DecodeHintType.PURE_BARCODE)
+        // Avoid logging the one-time pairing payload on assertion failure.
+        assertTrue("QR payload must round-trip exactly", code == decoded)
+        val scanned = PairOffer.parse(decoded)
         assertEquals(trusted, scanned.fingerprint)
         assertEquals(payload.text("offer"), scanned.id)
         val offer = PairOffer(payload.text("ip"), payload.number("pair").toInt(), payload.number("device").toInt(),
