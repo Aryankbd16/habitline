@@ -373,13 +373,16 @@ class PairingTransportTest {
             addProperty("expires", System.currentTimeMillis() + 90_000)
         }
         val code = OFFER_PREFIX + encode(qrPayload.toString().encodeToByteArray())
-        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(code, com.google.zxing.BarcodeFormat.QR_CODE, 600, 600)
-        val pixels = IntArray(matrix.width * matrix.height) { i ->
-            if (matrix[i % matrix.width, i / matrix.width]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(code, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0)
+        // Render whole modules at a fixed sampling density regardless of offer size.
+        val width = matrix.width * 8
+        val pixels = IntArray(width * width) { i ->
+            if (matrix[(i % width) / 8, (i / width) / 8]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         }
         val bitmap = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(
-            com.google.zxing.RGBLuminanceSource(matrix.width, matrix.height, pixels)))
-        val scanned = PairOffer.parse(com.google.zxing.qrcode.QRCodeReader().decode(bitmap).text)
+            com.google.zxing.RGBLuminanceSource(width, width, pixels)))
+        val scanned = PairOffer.parse(com.google.zxing.qrcode.QRCodeReader().decode(bitmap,
+            mapOf(com.google.zxing.DecodeHintType.TRY_HARDER to true)).text)
         assertEquals(trusted, scanned.fingerprint)
         assertEquals(payload.text("offer"), scanned.id)
         val offer = PairOffer(payload.text("ip"), payload.number("pair").toInt(), payload.number("device").toInt(),

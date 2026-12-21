@@ -317,6 +317,10 @@ class NativeCapabilitiesTest {
             repository.saveReminder(habit.id, ReminderSettings(original, DAILY_MASK))
             val firstRefresh = NativeWork.request(context, replan = true)
             firstRefresh.result.get(15, TimeUnit.SECONDS)
+            // Operation.result confirms enqueue. The forced replan can still replace
+            // an earlier timer while normal widget refreshes drain from the queue.
+            eventually { manager.getWorkInfosForUniqueWork("habitline-native-refresh")
+                .get(5, TimeUnit.SECONDS).all { it.state.isFinished } }
             val first = timerFor(original)
             NativeWork.request(context).result.get(15, TimeUnit.SECONDS)
             NativeWork.request(context).result.get(15, TimeUnit.SECONDS)
