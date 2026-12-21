@@ -34,9 +34,14 @@ def find(resource, *, scroll=False, **attributes):
                     all(matches(node, key, value) for key, value in attributes.items())):
                 return node
         if scroll:
-            x, y = [int(value) for value in re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]]
-            start, end = (y // 3, y * 3 // 4) if scroll == "up" else (y * 3 // 4, y // 3)
-            adb("shell", "input", "swipe", str(x // 2), str(start), str(x // 2), str(end), "350")
+            width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+            # wm size uses the display's natural orientation. Touch coordinates use the current rotation.
+            if tree.get("rotation") in ("1", "3"):
+                width, height = height, width
+            upper, lower = height // 3, height * 3 // 4
+            start, end = (upper, lower) if scroll == "up" else (lower, upper)
+            center = str(width // 2)
+            adb("shell", "input", "swipe", center, str(start), center, str(end), "350")
         else:
             time.sleep(0.2)
     if tree is not None:
