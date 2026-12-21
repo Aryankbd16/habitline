@@ -64,8 +64,16 @@ internal class BackupStore(
             "createdAt" to habit.createdAt, "updatedAt" to updated, "reward" to habit.xpValue,
             "reminderTime" to habit.reminderTime,
             "reminderDays" to if (habit.reminderTime != null) reminderDays else null,
-            "revisions" to jsonArray(revisions)))
+            "revisions" to jsonArray(revisions)).apply {
+            habit.evolution?.let { add("evolution", JsonParser.parseString(it)) }
+        })
     }
+
+    private fun completionRecord(mark: HabitCompletion) = BackupRecord("completion", jsonObject(
+        "id" to mark.id, "habit" to mark.habitId, "day" to mark.day, "at" to mark.completedAt,
+        "points" to mark.pointsEarned, "xp" to mark.xpEarned).apply {
+        mark.targetVersion?.let { addProperty("targetVersion", it) }
+    })
 
     private fun snapshot(): Snapshot {
         val owner = owner()
@@ -85,8 +93,7 @@ internal class BackupStore(
                     preferences["reminder-weekdays/${habit.id}"]?.toIntOrNull()))
             }
             for (mark in dao.completions(owner)) {
-                add("completion", "id" to mark.id, "habit" to mark.habitId, "day" to mark.day,
-                    "at" to mark.completedAt, "points" to mark.pointsEarned, "xp" to mark.xpEarned)
+                add(completionRecord(mark))
             }
             for (link in dao.links(owner)) {
                 val (first, second) = listOf(link.habitId, link.relatedHabitId).sorted()
@@ -274,8 +281,7 @@ internal class BackupStore(
                     }
             }
             "completion" -> dao.replicaCompletion(id)?.let { mark ->
-                BackupRecord(entity, jsonObject("id" to id, "habit" to mark.habitId, "day" to mark.day,
-                    "at" to mark.completedAt, "points" to mark.pointsEarned, "xp" to mark.xpEarned))
+                completionRecord(mark)
             }
             "link" -> tracker.link(id)?.let { link ->
                 val (first, second) = listOf(link.habitId, link.relatedHabitId).sorted()
@@ -492,7 +498,7 @@ internal class BackupStore(
                     "completion" -> {
                         val id = d.text("id")
                         tracker.insert(HabitCompletion(id, d.text("habit"), d.text("day"), d.optional("at"),
-                            d.get("points").asDouble, d.optionalInt("xp")))
+                            d.get("points").asDouble, d.optionalInt("xp"), d.optional("targetVersion")))
                         save(owner, "backup/imported-completion/$id", "true")
                     }
                     "link" -> {
@@ -541,7 +547,7 @@ internal class BackupStore(
         val id = d.text("id")
         val updated = d.optional("updatedAt") ?: d.text("createdAt")
         val habit = LocalHabit(id, owner, d.text("name"), d.optional("icon") ?: DEFAULT_ICON, d.text("createdAt"), updated,
-            d.text("description"), d.text("category"), d.text("priority"), d.optional("difficulty"), d.integer("reward"), d.optional("reminderTime"))
+            d.text("description"), d.text("category"), d.text("priority"), d.optional("difficulty"), d.integer("reward"), d.optional("reminderTime"), d.get("evolution")?.toString())
         if (replace && tracker.habit(id)?.profileId == owner) tracker.update(habit) else tracker.insert(habit)
         val revisions = d.array("revisions").map { it.asJsonObject }
         for (r in revisions) tracker.insert(ScheduleRevision(r.text("id"), id, r.optional("from") ?: EARLIEST, r.text("start"),
@@ -568,7 +574,16 @@ internal class BackupStore(
         if (hasDeletion(owner, entity, id) ||
             replicaParents(entity, data).any { replicaCandidate(owner, "habit", it)?.unit?.valid() != true }) return true
         return when (entity) {
-            "completion" -> tracker.completion(data.text("habit"), data.text("day")) != null ||
+            "habit" -> {
+                val old = decodeEvolution(tracker.habit(id)?.evolution)
+                val incoming = decodeEvolution(data.get("evolution")?.toString())
+                incoming.take(old.size) != old || incoming.getOrNull(old.size)?.let {
+                    tracker.hasVersionedMarksSince(id, it.from)
+                } == true
+            }
+            "completion" -> data.optional("targetVersion")?.let { version ->
+                tracker.habit(data.text("habit"))?.versionOn(data.text("day"))?.id != version
+            } == true || tracker.completion(data.text("habit"), data.text("day")) != null ||
                 dao.lifecycle(id).any { it.kind == "reverse" }
             "link" -> tracker.linkBetween(data.text("first"), data.text("second"))?.let { it.id != id } == true
             "milestone" -> dao.replicaMilestoneId(owner,data.text("kind"),data.text("subject"))?.let { local ->
@@ -633,6 +648,8 @@ internal class BackupStore(
                     val from = d.array("revisions").map { it.asJsonObject.optional("from") ?: EARLIEST }
                     require(from.zipWithNext().all { (older, newer) -> older < newer })
                     val local = tracker.habit(id)
+                    val previous = decodeEvolution(local?.evolution)
+                    require(decodeEvolution(d.get("evolution")?.toString()).take(previous.size) == previous)
                     val reminder = local?.reminderTime
                     val mask = reminder?.let { tracker.preference(owner, "reminder-weekdays/$id")?.value?.toIntOrNull() }
                     val preserved = d.deepCopy().apply {

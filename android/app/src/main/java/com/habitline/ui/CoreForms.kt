@@ -50,6 +50,12 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
     binding.inputDescription.setText(initial.getString("description"))
     binding.inputCategory.setText(initial.getString("category"), false)
     binding.inputIcon.setText(initial.getString("icon"))
+    val editing = initial.getBoolean("editing")
+    binding.targetQuantity.isVisible = !editing
+    binding.measureUnit.isVisible = !editing
+    binding.editorUpgrade.isVisible = editing
+    binding.targetQuantity.setText(initial.getString("quantity"))
+    binding.measureUnit.setText(initial.getString("unit"))
     val quickEmojis = listOf("⭐", "📚", "💪", "🧘", "💧", "🏃", "💻", "🎯", "🎨", "🛌", "🍎", "✍️", "🧠", "🔥", "🌱", "💰")
     val emojiButtons = mutableListOf<Pair<String, com.google.android.material.button.MaterialButton>>()
     fun updateEmojiSelection(currentIcon: String) {
@@ -93,6 +99,7 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
     binding.weekdayOptions.isVisible = !initial.getBoolean("daily")
     val fields = mapOf(
         "name" to binding.inputName, "description" to binding.inputDescription, "category" to binding.inputCategory,
+        "quantity" to binding.targetQuantity, "unit" to binding.measureUnit,
         "icon" to binding.inputIcon, "points" to binding.inputPoints, "xp" to binding.inputXp
     )
     fields.forEach { (key, field) ->
@@ -173,6 +180,7 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
         }
         val values = HabitInput(
             name = draft.getString("name").orEmpty(), startDate = startDate(),
+            quantity = draft.getString("quantity").orEmpty().replace(separator, '.'), unit = draft.getString("unit").orEmpty(),
             description = draft.getString("description").orEmpty(), category = draft.getString("category").orEmpty(),
             icon = draft.getString("icon").orEmpty(), priority = draft.getString("priority") ?: "medium",
             points = points, xpValue = xp, weekdayMask = if (draft.getBoolean("daily")) DAILY_MASK else draft.getInt("weekdays")
@@ -197,6 +205,13 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
                 MaterialAlertDialogBuilder(this).setTitle(R.string.choose_category)
                     .setItems(categories.toTypedArray()) { _, which -> binding.inputCategory.setText(categories[which], false) }
                     .setNegativeButton(R.string.cancel, null).show()
+            }
+        }
+        binding.editorUpgrade.isEnabled = !busy && model.editor?.getBoolean("dirty") != true
+        binding.editorUpgrade.setOnClickListener {
+            snapshot.habits.find { it.id == initial.getString("id") }?.let { habit ->
+                model.closeEditor()
+                showUpgrade(habit, snapshot)
             }
         }
         binding.saveHabit.isEnabled = !busy

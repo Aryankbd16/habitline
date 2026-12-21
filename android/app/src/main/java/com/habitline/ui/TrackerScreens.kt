@@ -37,6 +37,7 @@ import com.habitline.databinding.ScreenHabitsBinding
 import java.text.NumberFormat
 import java.time.DayOfWeek
 import java.time.LocalDate
+import com.habitline.data.historyLabel
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -164,7 +165,7 @@ internal fun MainActivity.dashboardScreen(): ScreenRenderer {
                 .maxWithOrNull(compareBy({ it.day }, { it.completedAt.orEmpty() }))
             val habit = last?.let { completion -> state.habits.find { it.id == completion.habitId } }
             binding.recentCompletion.text = if (habit == null || last == null) getString(R.string.no_completions)
-            else getString(R.string.recent_completion, habit.name, LocalDate.parse(last.day).display())
+            else getString(R.string.recent_completion, habit.historyLabel(last), LocalDate.parse(last.day).display())
 
             // Active goals preview
             val calculator = TargetProgressCalculator(state)
@@ -271,6 +272,7 @@ internal fun MainActivity.detailScreen(id: String): ScreenRenderer {
         val habit = state.habits.find { it.id == id }
         val schedule = state.latestSchedule(id)
         if (habit == null || schedule == null) {
+            binding.evolutionCard.isVisible = false
             binding.detailName.setText(R.string.habit_unavailable)
             listOf(
                 binding.detailStatus, binding.detailStreakPill, binding.detailDescription,
@@ -291,6 +293,12 @@ internal fun MainActivity.detailScreen(id: String): ScreenRenderer {
         binding.detailStreakPill.isVisible = streak > 0
         binding.detailStreakPill.text = getString(R.string.habit_streak_chip, streak)
 
+        binding.evolutionCard.isVisible = true
+        val versions = com.habitline.data.decodeEvolution(habit.evolution)
+        binding.evolutionTimeline.text = evolutionTimeline(versions, state.today)
+        binding.upgradeHabit.setText(if (versions.isEmpty()) R.string.record_initial_target else R.string.upgrade_habit)
+        binding.upgradeHabit.isEnabled = !busy && !schedule.archived
+        binding.upgradeHabit.setOnClickListener { showUpgrade(habit, state) }
         binding.detailDescription.text = habit.description
         binding.detailDescription.isVisible = habit.description.isNotBlank()
         binding.detailSchedule.text = scheduleLabel(schedule.weekdayMask)
@@ -300,7 +308,11 @@ internal fun MainActivity.detailScreen(id: String): ScreenRenderer {
         binding.detailHeatmap.bind(state, id)
         val history = state.completions.asReversed().asSequence()
             .filter { it.habitId == id && it.day <= state.today.toString() }.take(7)
-            .joinToString("\n") { "•  ${LocalDate.parse(it.day).display()}" }
+            .joinToString("\n") { mark ->
+                val version = versions.find { it.id == mark.targetVersion }
+                val label = version?.let { "  ·  ${it.label}" } ?: if (versions.isEmpty()) "" else "  ·  Target unrecorded"
+                "•  ${LocalDate.parse(mark.day).display()}$label"
+            }
         binding.detailHistory.text = history.ifEmpty { getString(R.string.no_completions) }
         showRelationships(binding, state, id, busy)
         binding.editHabit.isEnabled = !busy
@@ -431,7 +443,7 @@ internal fun MainActivity.calendarScreen(): ScreenRenderer {
             val habit = occurrence.habit
             val schedule = state.schedule(habit.id, selected)
             val row = HabitRow(
-                habit = habit,
+                habit = occurrence.completion?.let { habit.copy(name = habit.historyLabel(it)) } ?: habit,
                 subtitle = getString(R.string.meta_pair, habit.categoryLabel(), getString(status)),
                 done = if (selected == state.today) done else null,
                 points = occurrence.completion?.pointsEarned ?: schedule?.points

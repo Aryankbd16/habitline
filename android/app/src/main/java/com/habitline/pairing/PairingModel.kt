@@ -194,6 +194,7 @@ internal class PairingModel(context: Application) : AndroidViewModel(context) {
         } else {
             syncMutable.value = PairSyncUi(result = replica.synchronize(scope,link,key),
                 lastSuccess = replica.checkpoint(scope)?.lastSuccessAt ?: status.get("lastSuccessAt")?.takeUnless { it.isJsonNull }?.asString)
+            com.habitline.nativework.NativeWork.request(getApplication())
         }
     }
 

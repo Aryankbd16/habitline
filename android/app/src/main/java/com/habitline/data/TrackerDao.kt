@@ -87,6 +87,9 @@ interface TrackerDao {
     @Insert fun insert(profile: LocalProfile)
     @Insert fun insert(habit: LocalHabit)
     @Insert fun insert(revision: ScheduleRevision)
+    @Query("SELECT EXISTS(SELECT 1 FROM completions WHERE habitId=:id AND day>=:fromDay AND targetVersion IS NOT NULL)")
+    fun hasVersionedMarksSince(id: String, fromDay: String): Boolean
+
     @Insert fun insert(completion: HabitCompletion)
     @Insert fun insert(binding: WidgetBinding)
     @Insert fun insert(marker: StorageMigration)

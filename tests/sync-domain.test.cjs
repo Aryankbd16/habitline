@@ -552,3 +552,24 @@ test('undo appends the original XP reversal once and prevents re-marking a delet
   assert.equal(f.db.prepare('SELECT SUM(amount) AS xp FROM xp_events').get().xp, 0)
   assert.equal(f.archive().find(record => record.type === 'delete').data.id, marked.id)
 })
+
+test('target versions and completion context survive F3 replay, backups and conflicting edits', t => {
+  const f = setup(t), mirror = setup(t, false)
+  const mark = records.find(row => row.type === 'completion' && row.data.xp !== null)
+  const habit = records.find(row => row.type === 'habit' && row.data.id === mark.data.habit)
+  const first = { id: randomUUID(), from: mark.data.day, name: 'Run', quantity: '1.5', unit: 'km', note: '' }
+  const second = { ...first, id: randomUUID(), from: '2099-01-01', quantity: '3', note: 'Longer run' }
+  const parent = op({ ...habit, data: { ...habit.data, evolution: [first] } })
+  const child = op({ ...mark, data: { ...mark.data, targetVersion: first.id } })
+  const upgrade = op({ ...habit, data: { ...habit.data, evolution: [first, second] } },
+    { kind: 'update', base: 1, baseOperationId: parent.operationId })
+  assert.deepEqual(f.push(parent,child,upgrade).map(r => r.outcome), ['applied','applied','applied'])
+  assert.equal(f.push(upgrade)[0].outcome, 'applied')
+  mirrorThrough(f, mirror, f.cursor)
+  for (const replica of [f, mirror]) {
+    assert.deepEqual(replica.archive().find(r => r.type === 'habit').data.evolution, [first, second])
+    assert.equal(replica.archive().find(r => r.type === 'completion').data.targetVersion, first.id)
+  }
+  const replace = op(habit, { kind: 'update', base: 2, baseOperationId: upgrade.operationId })
+  assert.equal(f.push(replace)[0].outcome, 'conflict')
+})

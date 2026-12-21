@@ -182,10 +182,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openNativeHabit(intent: Intent) {
-        val id = NativeIntents.openHabit(intent) ?: return
-        if (model.busy.value) {
+        val id = NativeIntents.openHabit(intent)
+        val target = NativeIntents.openTarget(intent)
+        if (id == null && target == null) return
+        val snapshot = (model.storage.value as? StorageState.Ready)?.snapshot
+        if (model.busy.value || target != null && snapshot == null) {
             pendingNativeIntent = intent
             return
+        }
+        fun open() {
+            if (id != null) { model.openNativeHabit(id); return }
+            val (kind, key) = requireNotNull(target)
+            val data = requireNotNull(snapshot)
+            model.progressPanel = if (kind == "goal") ProgressPanel.GOALS else ProgressPanel.CHALLENGES
+            model.selectTab(Tab.PROGRESS)
+            if (kind == "goal") data.progress.goals.find { it.id == key }?.let { model.openGoal(data, it) }
+            else data.progress.challenges.find { it.id == key }?.let { model.openChallenge(data, it) }
         }
         val discard = when (model.route.value) {
             "editor" -> if (model.editor?.getBoolean("dirty") == true) model::closeEditor else null
@@ -194,7 +206,7 @@ class MainActivity : AppCompatActivity() {
             else -> null
         }
         if (discard == null) {
-            model.openNativeHabit(id)
+            open()
             return
         }
         MaterialAlertDialogBuilder(this)
@@ -202,7 +214,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton(R.string.keep_editing, null)
             .setPositiveButton(R.string.discard) { _, _ ->
                 discard()
-                model.openNativeHabit(id)
+                open()
             }.show()
     }
 

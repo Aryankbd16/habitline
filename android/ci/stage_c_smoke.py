@@ -223,6 +223,20 @@ def verify_core():
     tap("profile_settings", scroll=True)
     find("profession", text="Designer", scroll=True)
     find("theme_dark", checked="true", scroll=True)
+    tap("local_pairing", scroll=True)
+    find("pair_manual", scroll=True)
+    tap("pair_scan", scroll="up")
+    tap("com.android.permissioncontroller:id/permission_allow_foreground_only_button")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        cameras = adb("shell", "dumpsys", "media.camera")
+        if re.search(r"Client package:\s*com\.habitline\b", cameras, re.I):
+            break
+        time.sleep(0.25)
+    else:
+        raise AssertionError("The pairing scanner did not acquire the emulator camera")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    find("pair_manual")
     offline()
     print("Stage C native UI passed offline validation, rotation, tracking, calendar, restart, CRUD and profile checks.")
 

@@ -1,0 +1,6 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="160dp" android:minHeight="96dp" android:minResizeWidth="140dp" android:minResizeHeight="96dp"
+    android:targetCellWidth="3" android:targetCellHeight="2" android:updatePeriodMillis="0"
+    android:initialLayout="@layout/widget_focus" android:configure="com.habitline.ui.FocusWidgetConfigActivity"
+    android:widgetFeatures="reconfigurable" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+    android:previewImage="@mipmap/ic_launcher" />

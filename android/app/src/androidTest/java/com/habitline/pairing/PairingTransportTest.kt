@@ -366,6 +366,22 @@ class PairingTransportTest {
     }
 
     private fun offer(payload: JsonObject, trusted: String): PairOffer {
+        // The HTTPS fixture uses emulator loopback. Exercise the scanner's separate
+        // LAN payload parser with a fresh synthetic offer through the real QR codec.
+        val qrPayload = payload.deepCopy().apply {
+            addProperty("ip", "192.168.1.8")
+            addProperty("expires", System.currentTimeMillis() + 90_000)
+        }
+        val code = OFFER_PREFIX + encode(qrPayload.toString().encodeToByteArray())
+        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(code, com.google.zxing.BarcodeFormat.QR_CODE, 600, 600)
+        val pixels = IntArray(matrix.width * matrix.height) { i ->
+            if (matrix[i % matrix.width, i / matrix.width]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+        val bitmap = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(
+            com.google.zxing.RGBLuminanceSource(matrix.width, matrix.height, pixels)))
+        val scanned = PairOffer.parse(com.google.zxing.qrcode.QRCodeReader().decode(bitmap).text)
+        assertEquals(trusted, scanned.fingerprint)
+        assertEquals(payload.text("offer"), scanned.id)
         val offer = PairOffer(payload.text("ip"), payload.number("pair").toInt(), payload.number("device").toInt(),
             payload.text("offer"), payload.text("secret"), payload.number("expires"), payload.text("ca"), payload.text("fingerprint"))
         assertEquals(trusted, offer.fingerprint)

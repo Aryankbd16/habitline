@@ -43,7 +43,7 @@ stop_log_writer() {
 }
 
 "$ANDROID_HOME/emulator/emulator" -avd habitline-smoke -port 5554 \
-  -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+  -camera-back emulated -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
   > "android/emulator-boot-$api.log" 2>&1 &
 emulator_pid=$!
 export ANDROID_SERIAL=emulator-5554
@@ -77,15 +77,15 @@ if [[ -n "${RELEASE_UPDATE_CURRENT_CODE:-}" ]]; then
   if [[ -n "${RELEASE_UPDATE_PREVIOUS_CODE:-}" ]]; then
     adb install release/previous.apk
     test "$(installed_code)" = "$RELEASE_UPDATE_PREVIOUS_CODE"
-    if [[ "${RELEASE_UPDATE_PACKAGE:-com.habitline}" == com.habitline && "$RELEASE_UPDATE_PREVIOUS_CODE" == 8 ]]; then
+    if [[ "${RELEASE_UPDATE_PACKAGE:-com.habitline}" == com.habitline && "$RELEASE_UPDATE_PREVIOUS_CODE" == 9 ]]; then
       adb shell am start -W -n com.habitline/com.habitline.ui.MainActivity
-      python3 -c 'import sys; sys.path.insert(0,"android/ci"); from stage_c_smoke import tap,input_text,find; tap("nav_profile"); input_text("profile_name","UpgradeCheck","UpgradeCheck",scroll=True); tap("save_profile",scroll=True); find("profile_hero_name",text="UpgradeCheck",scroll="up")'
+      python3 -c 'import sys; sys.path.insert(0,"android/ci"); from stage_c_smoke import tap,input_text,find; tap("fabAdd",scroll=True); input_text("input_name","UpgradeHistory","UpgradeHistory"); tap("save_habit",scroll=True); tap("checkButton",selected="false",enabled="true",scroll=True); find("daily_percent",text="100%",scroll="up"); tap("nav_profile"); tap("profile_settings",scroll=True); input_text("profile_name","UpgradeCheck","UpgradeCheck",scroll=True); tap("save_profile",scroll=True); find("profile_hero_name",text="UpgradeCheck",scroll="up")'
       adb shell am force-stop com.habitline
     fi
     adb install -r release/current.apk
-    if [[ "${RELEASE_UPDATE_PACKAGE:-com.habitline}" == com.habitline && "$RELEASE_UPDATE_PREVIOUS_CODE" == 8 ]]; then
+    if [[ "${RELEASE_UPDATE_PACKAGE:-com.habitline}" == com.habitline && "$RELEASE_UPDATE_PREVIOUS_CODE" == 9 ]]; then
       adb shell am start -W -n com.habitline/com.habitline.ui.MainActivity
-      python3 -c 'import sys; sys.path.insert(0,"android/ci"); from stage_c_smoke import tap,find; tap("nav_profile"); find("profile_hero_name",text="UpgradeCheck")'
+      python3 -c 'import sys; sys.path.insert(0,"android/ci"); from stage_c_smoke import tap,find; find("habitName",text="⭐ UpgradeHistory",scroll=True); find("checkButton",selected="true"); tap("nav_profile"); find("profile_hero_name",text="UpgradeCheck")'
     fi
     result="updated in place from code $RELEASE_UPDATE_PREVIOUS_CODE to"
   else

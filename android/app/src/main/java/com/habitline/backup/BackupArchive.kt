@@ -160,7 +160,15 @@ internal object BackupArchive {
 
     private fun validateRecord(row: BackupRecord) {
         val (type, data, origin) = row
-        require(fields(data, shapes[type] ?: error("Unsupported record type.")) &&
+        val base = shapes[type] ?: error("Unsupported record type.")
+        val shape = when {
+            type == "habit" && data.has("evolution") -> base + ("evolution" to { value: JsonElement ->
+                runCatching { com.habitline.data.decodeEvolution(value.toString()) }.isSuccess
+            })
+            type == "completion" && data.has("targetVersion") -> base + ("targetVersion" to id)
+            else -> base
+        }
+        require(fields(data, shape) &&
             (origin == null || fields(origin, mapOf("platform" to choice("android", "laptop"),
                 "installation" to id, "profile" to id)))) { "Invalid backup record fields." }
     }
@@ -208,6 +216,11 @@ internal object BackupArchive {
         for ((type, d) in rows) {
             when (type) {
                 "completion" -> {
+                    d.optional("targetVersion")?.let { version ->
+                        val parent = lookup("habit/${d.text("habit")}")
+                        require(com.habitline.data.decodeEvolution(parent?.get("evolution")?.toString())
+                            .lastOrNull { it.from <= d.text("day") }?.id == version) { "Invalid completion target version." }
+                    }
                     val mark = d.text("id")
                     require(hasHabit(d.text("habit")) && d.optionalInt("xp") == lookup("xp/$mark/award")?.integer("amount") &&
                         lookup("xp/$mark/reverse") == null) { "Completion has an invalid habit or XP lifecycle." }

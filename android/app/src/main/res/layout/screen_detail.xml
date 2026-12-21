@@ -124,6 +124,17 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <LinearLayout android:id="@+id/evolution_card" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="12dp" android:padding="16dp"
+            android:orientation="vertical" android:background="@drawable/bg_pill_soft">
+            <TextView style="@style/Habitline.Section" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/habit_evolution" />
+            <TextView android:id="@+id/evolution_timeline" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:paddingVertical="8dp" android:textColor="@color/app_text" />
+            <Button android:id="@+id/upgrade_habit" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/upgrade_habit" />
+        </LinearLayout>
+
         <!-- Recent Completions & Heatmap Card -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/detail_history_card"

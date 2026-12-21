@@ -14,14 +14,22 @@ data class HabitInput(
     val priority: String = "medium",
     val weekdayMask: Int = DAILY_MASK,
     val points: Double = 10.0,
-    val xpValue: Int = 10
+    val xpValue: Int = 10,
+    val quantity: String = "", val unit: String = ""
 ) {
+    fun initialVersion(id: String): TargetVersion? {
+        if (quantity.isBlank() && unit.isBlank()) return null
+        require(quantity.isNotBlank() && unit.isNotBlank()) { "Enter both a target quantity and its unit." }
+        return TargetVersion(id, startDate.toString(), name.trim(), quantity.trim(), unit.trim(), "")
+    }
+
     fun validated(existing: LocalHabit? = null, revision: ScheduleRevision? = null) = copy(
         name = if (name == existing?.name) name else name.trim(), description = description.trim(),
         category = category.trim().ifEmpty { "General" },
         icon = if (icon == existing?.icon) icon else icon.trim().ifEmpty { "⭐" }
     ).also {
         require(it.name.isNotBlank() && (it.name.length <= 120 || it.name == existing?.name)) { "Enter a habit name between 1 and 120 characters." }
+        it.initialVersion("initial")
         require(it.description.length <= 2000) { "Keep the description within 2,000 characters." }
         require(it.category.length <= 60) { "Keep the category within 60 characters." }
         require(it.icon.length <= 24 || it.icon == existing?.icon) { "Keep the icon within 24 characters." }

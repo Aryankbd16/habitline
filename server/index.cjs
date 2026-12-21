@@ -293,6 +293,10 @@ trackerRoutes.put('/api/completions', requireUser, (req, res) => {
       const completionId = id()
       const result = insertCompletion.run(completionId, req.userId, habitId, date, new Date().toISOString(), schedule.points ?? habit.points)
       if (result.changes) {
+        const versions = JSON.parse(readPortableHabit.get(req.userId, habitId)?.value ?? '{}').evolution
+        const target = versions?.filter(version => version.from <= date).at(-1)
+        if (target) db.prepare('INSERT INTO portable_metadata (user_id,type,record_id,value) VALUES (?,?,?,?)')
+          .run(req.userId, 'completion-target', completionId, JSON.stringify(target.id))
         const last = db.prepare('SELECT COALESCE(MAX(rowid),0) AS rowid FROM milestones').get().rowid
         progress.syncHabit(req.userId, row, date)
         game.mark(req.userId, row, completionId, date)

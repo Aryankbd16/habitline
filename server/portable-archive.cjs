@@ -161,10 +161,23 @@ const logicalKey = ({ type, data: d }) => type === 'completion' ? 'completion/' 
   type === 'link' ? 'link/' + [d.first,d.second].sort().join('/') : key({ type, data: d })
 const counts = (records) => Object.fromEntries(TYPES.map(type => [type, records.filter(row => row.type === type).length]))
 
+function validEvolution(versions) {
+  const shape = { id, from: date, name: v => nonblank(v, 120), unit: v => nonblank(v, 40),
+    quantity: v => typeof v === 'string' && /^(0|[1-9][0-9]{0,6})([.][0-9]{1,3})?$/.test(v) && Number(v) > 0,
+    note: v => text(v, 240) }
+  return Array.isArray(versions) && versions.length >= 1 && versions.length <= 100 &&
+    versions.every((v, i) => fields(shape, v) && (!i || versions[i-1].from < v.from)) &&
+    unique(versions.map(v => v.id))
+}
+
 function validateRecord(row) {
   const shape = { type: enumOf(...TYPES), data: object }
   if (row && Object.hasOwn(row, 'origin')) shape.origin = origin
-  verify(fields(shape, row) && fields(SHAPES[row.type], row.data), 'Invalid backup record fields.')
+  verify(fields(shape, row), 'Invalid backup record.')
+  const recordShape = { ...SHAPES[row.type] }
+  if (row.type === 'habit' && Object.hasOwn(row.data, 'evolution')) recordShape.evolution = validEvolution
+  if (row.type === 'completion' && Object.hasOwn(row.data, 'targetVersion')) recordShape.targetVersion = id
+  verify(fields(recordShape, row.data), 'Invalid backup record fields.')
 }
 
 function validateRecords(records, index) {
@@ -193,6 +206,8 @@ function validateRecords(records, index) {
   for (const { type, data: d } of records()) {
     if (type === 'completion') {
       const award = index.get('xp/' + d.id + '/award')
+      if (d.targetVersion) verify(index.get('habit/' + d.habit)?.evolution?.filter(v => v.from <= d.day).at(-1)?.id === d.targetVersion,
+        'Completion references an invalid target version.')
       verify(hasHabit(d.habit) && d.xp === (award?.amount ?? null) && !index.get('xp/' + d.id + '/reverse'),
         'Completion has an invalid habit or XP lifecycle.')
     }

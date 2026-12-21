@@ -34,7 +34,8 @@ data class LocalHabit(
     val priority: String = "medium",
     val difficulty: String? = null,
     val xpValue: Int = 10,
-    @androidx.room.ColumnInfo(name = "reminderTimes") val reminderTime: String? = null
+    @androidx.room.ColumnInfo(name = "reminderTimes") val reminderTime: String? = null,
+    val evolution: String? = null
 )
 
 @Entity(
@@ -67,7 +68,8 @@ data class HabitCompletion(
     val day: String,
     val completedAt: String?,
     val pointsEarned: Double,
-    val xpEarned: Int?
+    val xpEarned: Int?,
+    val targetVersion: String? = null
 )
 
 @Entity(

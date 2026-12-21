@@ -54,6 +54,18 @@ internal object NativeIntents {
         PendingIntent.FLAG_IMMUTABLE
     )
 
+    fun target(context: Context, kind: String, id: String): PendingIntent = PendingIntent.getActivity(
+        context, 0, Intent(context, MainActivity::class.java).setAction(OPEN)
+            .setData(Uri.Builder().scheme(SCHEME).authority("target").appendPath(kind).appendPath(id).build())
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+
+    fun openTarget(intent: Intent): Pair<String, String>? {
+        if (intent.action != OPEN) return null
+        val parts = fields(intent.data, "target", 2) ?: return null
+        if (parts[0] !in setOf("goal", "challenge")) return null
+        return parts[0] to (validId(parts[1]) ?: return null)
+    }
+
     fun app(context: Context): PendingIntent = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),

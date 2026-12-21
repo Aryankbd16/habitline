@@ -84,6 +84,10 @@ internal class MainViewModel(application: Application, private val saved: SavedS
         set(value) { saved["reportHabit"] = value }
     val targetDraft: Bundle? get() = saved["targetDraft"]
 
+    fun appendTarget(id: String, previous: String?, version: com.habitline.data.TargetVersion) = mutate(widgets = true) {
+        repository.appendTarget(id, previous, version)
+    }
+
     fun openAnalytics(habit: String) {
         reportHabit = habit
         progressPanel = ProgressPanel.ANALYTICS
@@ -139,23 +143,23 @@ internal class MainViewModel(application: Application, private val saved: SavedS
 
     fun saveGoal(input: GoalInput) {
         val draft = requireNotNull(targetDraft)
-        mutate(success = { closeTarget() }) {
+        mutate(widgets = true, success = { closeTarget() }) {
             repository.saveGoal(requireNotNull(draft.getString("id")), draft.getBoolean("editing"), input)
         }
     }
 
     fun saveChallenge(input: ChallengeInput) {
         val draft = requireNotNull(targetDraft)
-        mutate(success = { closeTarget() }) {
+        mutate(widgets = true, success = { closeTarget() }) {
             repository.saveChallenge(requireNotNull(draft.getString("id")), draft.getBoolean("editing"), input)
         }
     }
 
-    fun archiveTarget(id: String, challenge: Boolean, archived: Boolean) = mutate {
+    fun archiveTarget(id: String, challenge: Boolean, archived: Boolean) = mutate(widgets = true) {
         repository.archiveTarget(id, challenge, archived)
     }
 
-    fun deleteTarget(id: String, challenge: Boolean) = mutate {
+    fun deleteTarget(id: String, challenge: Boolean) = mutate(widgets = true) {
         repository.deleteTarget(id, challenge)
     }
 

@@ -104,6 +104,78 @@ class NativeCapabilitiesTest {
         }
     }
 
+    @Test fun evolutionPersistsAndLauncherSelectionsAreIndependent(): Unit = runBlocking {
+        val store = "evolution-" + uuid()
+        val prefs = context.getSharedPreferences(store, Context.MODE_PRIVATE)
+        fun open() = Room.databaseBuilder(context, TrackerDatabase::class.java, store).build()
+        var db = open()
+        val host = AppWidgetHost(context, 741)
+        val manager = AppWidgetManager.getInstance(context)
+        val firstDay = java.time.LocalDate.parse("2026-03-01")
+        fun repo(offset: Long): HabitRepository {
+            val clock = Clock.fixed(firstDay.plusDays(offset).atStartOfDay().toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
+            return HabitRepository(context, db, clock, prefs) { ZoneOffset.UTC }
+        }
+        fun bind(provider: Class<out android.appwidget.AppWidgetProvider>, key: String): Int {
+            val id = host.allocateAppWidgetId()
+            assertTrue(manager.bindAppWidgetIdIfAllowed(id, ComponentName(context, provider)))
+            assertTrue(com.habitline.widget.FocusWidgets.preferences(context).edit().putString(id.toString(), key).commit())
+            return id
+        }
+        try {
+            val habit = repo(0).addHabit(uuid(), HabitInput("100 pushups", firstDay, quantity = "100", unit = "pushups"))
+            val other = repo(0).addHabit(uuid(), HabitInput("Read", firstDay))
+            repo(0).setCompleted(habit.id, firstDay, true)
+            fun version(n: Int, day: Long) = TargetVersion(uuid(), firstDay.plusDays(day).toString(), "$n pushups", n.toString(), "pushups", "Training")
+            val next = version(150, 1)
+            repo(1).appendTarget(habit.id, habit.id, next)
+            assertTrue(runCatching { repo(1).appendTarget(habit.id, next.id, version(200, 1)) }.isFailure)
+            assertTrue(runCatching { repo(1).appendTarget(habit.id, next.id, version(200, 2)) }.isFailure)
+            repo(1).setCompleted(habit.id, firstDay.plusDays(1), true)
+            val last = version(200, 2)
+            repo(2).appendTarget(habit.id, next.id, last)
+            repo(2).updateHabit(habit.id, HabitInput("200 pushups", firstDay, description = "New description"))
+            val goal = uuid()
+            val challenge = uuid()
+            repo(2).saveGoal(goal,false,GoalInput("Keep going", "", 3, firstDay,firstDay.plusDays(3),setOf(habit.id)))
+            repo(2).saveChallenge(challenge,false,ChallengeInput("Train", "",3,firstDay,firstDay.plusDays(3),ChallengeMode.COUNT,setOf(habit.id)))
+            db.close()
+            db = open()
+            val state = repo(2).widgetSnapshot()
+            val saved = state.habits.single { it.id == habit.id }
+            assertEquals(listOf(habit.id, next.id, last.id), decodeEvolution(saved.evolution).map { it.id })
+            val marks = state.completions.filter { it.habitId == habit.id }.sortedBy { it.day }
+            assertEquals(listOf(habit.id, next.id), marks.map { it.targetVersion })
+            assertEquals("100 pushups", saved.historyLabel(marks.first()))
+            val focus = com.habitline.widget.FocusWidgets
+            val first = bind(com.habitline.widget.SingleHabitWidget::class.java, habit.id)
+            val second = bind(com.habitline.widget.SingleHabitWidget::class.java, other.id)
+            val g = bind(com.habitline.widget.ActiveGoalWidget::class.java, goal)
+            val c = bind(com.habitline.widget.ActiveChallengeWidget::class.java, challenge)
+            val widgets = mapOf(first to "habit", second to "habit", g to "goal", c to "challenge")
+            assertTrue(focus.instances(context).entries.containsAll(widgets.entries))
+            focus.render(context, widgets, state)
+            assertTrue(focus.items("habit",state).single { it.id == habit.id }.status.contains("200 pushups"))
+            assertEquals(66, focus.items("goal",state).single().percent)
+            assertEquals(66, focus.items("challenge",state).single().percent)
+            assertTrue(focus.items("goal",state.copy(today=firstDay.plusDays(4))).isEmpty())
+            repo(2).setCompleted(habit.id,firstDay.plusDays(2),true)
+            val done = repo(2).widgetSnapshot()
+            assertTrue(focus.items("goal",done).isEmpty())
+            assertTrue(focus.items("challenge",done).isEmpty())
+            repo(2).setArchived(habit.id,true)
+            assertFalse(focus.items("habit",repo(2).widgetSnapshot()).any { it.id == habit.id })
+            host.deleteAppWidgetId(first)
+            eventually { !focus.preferences(context).contains(first.toString()) }
+            assertEquals(other.id,focus.preferences(context).getString(second.toString(),null))
+        } finally {
+            host.deleteHost()
+            db.close()
+            context.deleteDatabase(store)
+            context.deleteSharedPreferences(store)
+        }
+    }
+
     @Test fun notificationAndTwoRealWidgetBindingsUseTheSameCompletionLedger(): Unit = runBlocking {
         val repo = HabitRepository(context)
         val host = AppWidgetHost(context, 737)

@@ -60,7 +60,11 @@ class HabitRepository(
         )
     }
 
-    /** Read only the data used by background reminders and RemoteViews. */
+    internal suspend fun widgetSnapshot() = db.withTransaction {
+        readSnapshot(profile(), localDate(clock.instant()))
+    }
+
+    /** Read only the data used by background reminders and the overview widget. */
     internal suspend fun nativeSnapshot() = db.withTransaction {
         val now = clock.instant().atZone(zone())
         NativeSnapshot(now, readNative(profile(), now.toLocalDate()))
@@ -175,10 +179,29 @@ class HabitRepository(
             uuid(), id, minOf(localDate(now), values.startDate).toString(), values.startDate.toString(),
             values.weekdayMask, values.points
         )
-        dao.insert(habit)
+        val measured = values.initialVersion(id)?.let { habit.copy(evolution = listOf(it).encodeEvolution()) } ?: habit
+        dao.insert(measured)
         dao.insert(revision)
-        record(owner, "habit", habit.id, "create", mapOf("habit" to habit, "revision" to revision))
-        habit
+        record(owner, "habit", habit.id, "create", mapOf("habit" to measured, "revision" to revision))
+        measured
+    }
+
+    suspend fun appendTarget(id: String, expected: String?, version: TargetVersion) = replica.write {
+        val owner = profile()
+        val old = requireNotNull(dao.habit(id)) { "Habit unavailable." }
+        require(old.profileId == owner && dao.latestSchedule(id)?.archived == false)
+        val versions = decodeEvolution(old.evolution)
+        require(versions.lastOrNull()?.id == expected) { "The target changed. Review it again." }
+        require(versions.isNotEmpty() || version.name == old.name) { "Keep the original name for the initial target." }
+        require(versions.size < 100 && versions.none { it.id == version.id })
+        require(versions.lastOrNull()?.let { it.from < version.from } != false) { "Choose a date after the previous version." }
+        require(version.from >= requireNotNull(dao.latestSchedule(id)).startDate) { "Choose a date on or after the habit start." }
+        require(versions.lastOrNull()?.let { it.unit != version.unit || it.quantity.toBigDecimal().compareTo(version.quantity.toBigDecimal()) != 0 } != false) { "Choose a different target." }
+        require(version.from <= localDate(clock.instant()).toString()) { "Choose today or an earlier date." }
+        require(!dao.hasVersionedMarksSince(id, version.from)) { "Choose a date after the last completion at the previous target." }
+        val saved = old.copy(name = version.name, evolution = (versions + version).encodeEvolution(), updatedAt = clock.instant().toString())
+        dao.update(saved)
+        record(owner, "habit", id, "update", mapOf("targetVersion" to version.id))
     }
 
     suspend fun updateHabit(id: String, input: HabitInput) = replica.write {
@@ -376,7 +399,7 @@ class HabitRepository(
             if (widget != null && !schedule.scheduledOn(day)) return@write
             require(schedule.scheduledOn(day)) { "This habit is not scheduled today." }
             val reward = dao.firstAward(id, key) ?: habit.xpValue
-            val row = HabitCompletion(uuid(), id, key, stamp, requireNotNull(schedule).points, reward)
+            val row = HabitCompletion(uuid(), id, key, stamp, requireNotNull(schedule).points, reward, habit.versionOn(key)?.id)
             val event = XpEvent(eventId(row.id + "/award"), owner, row.id, id, key, "award", reward, stamp)
             dao.insert(row)
             dao.insert(event)

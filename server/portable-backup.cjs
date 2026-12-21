@@ -90,6 +90,7 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
       id: h.id, name: h.name, description: h.description, category: h.category, icon: h.icon, priority: h.priority,
       difficulty: extra.difficulty ?? null, habitType: extra.androidTypeMissing && h.type === 'binary' ? null : h.type,
       createdAt: h.created_at, updatedAt: extra.updatedAt ?? null, reward: h.xp_value, reminderTime: h.reminder_time,
+      ...(extra.evolution ? { evolution: extra.evolution } : {}),
       reminderDays: h.reminder_time === extra.reminderTime && h.reminder_time !== null ? extra.reminderDays : null, revisions,
     }
   }
@@ -140,7 +141,8 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
           case 'completion': {
             const r = replicaRows.completion.get(owner,id)
             history = xp(id)
-            data = { id,habit: r.habit_id,day: r.date,at: r.completed_at,points: r.points_earned,
+            const target = JSON.parse(getRecordMetadata.get(owner,'completion-target',id)?.value ?? 'null')
+            data = { ...(target ? { targetVersion: target } : {}), id,habit: r.habit_id,day: r.date,at: r.completed_at,points: r.points_earned,
               xp: history.find(row => row.data.kind === 'award')?.data.amount ?? null }
             break
           }
@@ -226,7 +228,8 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
     const events = ledger.all(owner)
     const awards = new Map(events.filter(e => e.kind === 'award').map(e => [e.completion_id, e.amount]))
     for (const row of db.prepare('SELECT * FROM completions WHERE user_id=? ORDER BY id').all(owner)) {
-      add('completion', { id: row.id, habit: row.habit_id, day: row.date, at: row.completed_at, points: row.points_earned, xp: awards.get(row.id) ?? null })
+      const version = meta.get('completion-target/' + row.id)
+      add('completion', { ...(version ? { targetVersion: version } : {}), id: row.id, habit: row.habit_id, day: row.date, at: row.completed_at, points: row.points_earned, xp: awards.get(row.id) ?? null })
     }
     for (const row of db.prepare('SELECT * FROM habit_relationships WHERE user_id=? ORDER BY id').all(owner)) {
       const [first, second] = sortable([row.habit_id, row.related_habit_id])
@@ -385,10 +388,12 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
           if (change.changes !== 1) conflict('An existing habit could not be restored within this account.')
           putMetadata.run(owner, 'habit', d.id, JSON.stringify({ difficulty: d.difficulty, androidTypeMissing: d.habitType === null,
             updatedAt: d.updatedAt, firstEffectiveOn: d.revisions[0].from, reminderTime: d.reminderTime, reminderDays: d.reminderDays,
+            ...(d.evolution ? { evolution: d.evolution } : {}),
             revisionIds: Object.fromEntries(d.revisions.map(row => [row.from ?? 'initial', row.id])) }))
         } else if (type === 'completion') {
           db.prepare('INSERT INTO completions (id,user_id,habit_id,date,completed_at,points_earned) VALUES (?,?,?,?,?,?)')
             .run(d.id, owner, d.habit, d.day, d.at, d.points)
+          if (d.targetVersion) putMetadata.run(owner, 'completion-target', d.id, JSON.stringify(d.targetVersion))
           markImportedCompletion.run(owner, d.id)
         } else if (type === 'link') {
           const [first, second] = sortable([d.first, d.second])

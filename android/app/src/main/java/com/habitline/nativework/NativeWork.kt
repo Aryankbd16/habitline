@@ -92,6 +92,7 @@ class NativeRefreshWorker(context: Context, parameters: WorkerParameters) : Coro
         val context = applicationContext
         val repository = HabitRepository(context)
         val widgets = HabitWidgetProvider.ids(context)
+        val focusWidgets = com.habitline.widget.FocusWidgets.instances(context)
         val removed = (inputData.getIntArray(NativeWork.REMOVED) ?: intArrayOf()).filter { it !in widgets }
         if (removed.isNotEmpty()) repository.clearWidgets(removed.toIntArray())
         val native = try {
@@ -99,6 +100,7 @@ class NativeRefreshWorker(context: Context, parameters: WorkerParameters) : Coro
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             HabitWidgetProvider.showRecovery(context, widgets)
+            com.habitline.widget.FocusWidgets.render(context, focusWidgets, null)
             throw error
         }
         val notifications = ReminderNotifications(context)
@@ -106,6 +108,16 @@ class NativeRefreshWorker(context: Context, parameters: WorkerParameters) : Coro
         notifications.dismissObsolete(native)
         HabitWidgetProvider.renderAll(context, widgets, native.tracker)
 
+        if (focusWidgets.isNotEmpty()) {
+            val state = try {
+                repository.widgetSnapshot()
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                com.habitline.widget.FocusWidgets.render(context, focusWidgets, null)
+                throw error
+            }
+            com.habitline.widget.FocusWidgets.render(context, focusWidgets, state)
+        }
         val now = native.now
         val desired = native.tracker.habits.flatMap { habit ->
             native.tracker.reminders[habit.id]?.settings?.times.orEmpty().mapNotNull { slot ->
@@ -115,7 +127,7 @@ class NativeRefreshWorker(context: Context, parameters: WorkerParameters) : Coro
                 }
             }
         }.toMutableList()
-        if (widgets.isNotEmpty()) {
+        if (widgets.isNotEmpty() || focusWidgets.isNotEmpty()) {
             val midnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone).toInstant()
             desired.add(Timer("habitline-widget-midnight", "midnight/$midnight", midnight, null))
         }

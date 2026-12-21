@@ -49,6 +49,24 @@
                         android:singleLine="true" />
                 </com.google.android.material.textfield.TextInputLayout>
 
+                <EditText
+                    android:id="@+id/target_quantity"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/quantity_optional" android:inputType="numberDecimal" android:maxLength="11" />
+
+                <EditText
+                    android:id="@+id/measure_unit"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/unit_optional" android:inputType="text" android:singleLine="true" android:maxLength="40" />
+
+                <Button
+                    android:id="@+id/editor_upgrade"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/upgrade_habit" />
+
                 <com.google.android.material.textfield.TextInputLayout
                     style="@style/Habitline.TextInput"
                     android:layout_width="match_parent"

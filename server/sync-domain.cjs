@@ -77,6 +77,10 @@ function syncDomain(db, backup) {
 
     if (entity === 'completion') {
       if (kind !== 'create' && kind !== 'delete') return 'immutable_completion'
+      if (d?.targetVersion) {
+        const meta = JSON.parse(habitProvenance.get(account, d.habit)?.value ?? '{}')
+        if (meta.evolution?.filter(v => v.from <= d.day).at(-1)?.id !== d.targetVersion) return 'dependency_conflict'
+      }
       if (d && occurrence.get(d.habit, d.day)) return 'occurrence_conflict'
       const additions = ledgerChanges(account, op)
       if (!additions) return 'immutable_ledger'
@@ -105,6 +109,12 @@ function syncDomain(db, backup) {
     } else if (entity === 'habit') {
       const localTime = stored?.reminder_time ?? null
       const meta = JSON.parse(habitProvenance.get(account, id)?.value ?? '{}')
+      const oldVersions = meta.evolution ?? []
+      if (!equivalent(oldVersions, (d.evolution ?? []).slice(0, oldVersions.length))) return 'evolution_conflict'
+      const appended = d.evolution?.[oldVersions.length]
+      if (appended && db.prepare(`SELECT 1 FROM completions c JOIN portable_metadata m
+          ON m.user_id=c.user_id AND m.record_id=c.id AND m.type='completion-target'
+          WHERE c.user_id=? AND c.habit_id=? AND c.date>=? LIMIT 1`).get(account, id, appended.from)) return 'evolution_conflict'
       records.push({ ...record, data: { ...d, reminderTime: localTime,
         reminderDays: localTime !== null && meta.reminderTime === localTime ? meta.reminderDays ?? null : null } })
     } else {
