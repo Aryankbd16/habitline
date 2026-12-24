@@ -1,0 +1,111 @@
+name: Android signed upgrade validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full checkpoint commit SHA to validate
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  signed-upgrade:
+    if: github.repository == 'Aryankbd16/habitline' && github.ref == 'refs/heads/habitline_checkpointBranch'
+    concurrency: habitline-production-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: android-release
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    env:
+      EXPECTED_VERSION: 1.8-evolution
+      EXPECTED_CODE: '10'
+    steps:
+      - name: Require the reviewed commit
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$REVIEWED_SHA" ]] || {
+            echo 'Dispatch SHA does not match the reviewed checkpoint.' >&2
+            exit 1
+          }
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            android
+            docs
+            server
+            shared
+            tests/fixtures
+
+      - name: Verify checkout and Gradle bootstrap
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd android
+          echo 'cb0da6751c2b753a16ac168bb354870ebb1e162e9083f116729cec9c781156b8  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+          echo 'bf2ca3f9d7c42b831380b47ab9e7594ddc33054b3e09253a0c4862353d5d604b  gradlew' | sha256sum --check
+          grep -Fx 'distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip' gradle/wrapper/gradle-wrapper.properties
+          grep -Fx 'distributionSha256Sum=544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da2009b961d' gradle/wrapper/gradle-wrapper.properties
+
+      - name: Prepare Android tools and JDK 17
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0' 'platform-tools'
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install locked pairing fixture dependencies
+        run: npm ci --omit=dev
+
+      - name: Build unsigned candidate
+        run: |
+          android/gradlew -p android --no-daemon -PunsignedCandidate=true --stacktrace :app:assembleRelease
+          mkdir candidate
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk candidate/current.apk
+
+      - name: Verify the genuine signed code 9 baseline and sign the code 10 candidate for the emulator
+        id: signed
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          GH_TOKEN: ${{ secrets.SIGNING_AUDIT_READ_TOKEN || github.token }}
+        run: python3 android/ci/sign_apk.py production
+
+      - name: Validate signed code 9 to code 10 upgrade on the disposable API 34 emulator
+        env:
+          SIGNED_APK: ${{ steps.signed.outputs.signed_apk }}
+          HABITLINE_PRODUCTION_UPGRADE: 'true'
+          RELEASE_UPDATE_PACKAGE: com.habitline
+          RELEASE_UPDATE_PREVIOUS_CODE: ${{ steps.signed.outputs.previous_code }}
+          RELEASE_UPDATE_CURRENT_CODE: ${{ env.EXPECTED_CODE }}
+        run: |
+          test "$SIGNED_APK" = true
+          bash android/ci/emulator-smoke.sh
+          echo 'Signed API 34 code 9 to code 10 upgrade passed.'
+
+      - name: Verify checksum of the APK tested on the emulator
+        run: |
+          digest=$(python3 -c 'import json; print(json.load(open("release/evidence.json"))["apkSHA256"])')
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  release/current.apk\n' "$digest" | sha256sum --check
+
+      - name: Remove runner-local APKs
+        if: always()
+        run: rm -rf -- candidate release android/app/build/outputs/apk/release

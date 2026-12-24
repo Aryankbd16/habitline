@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const { execFile } = require('node:child_process')
+const { randomBytes } = require('node:crypto')
 const { once } = require('node:events')
 const fs = require('node:fs/promises')
 const net = require('node:net')
@@ -95,13 +96,26 @@ test('Android guest reaches the fixture through 10.0.2.2', {
   skip: fixtureAddress !== EMULATOR_HOST_ALIAS && 'requires the disposable Android emulator and host alias',
   timeout: 12000,
 }, async t => {
+  const help = await run('adb', ['shell', '-T', 'toybox', 'nc', '--help'], { timeout: 3000 })
+  t.diagnostic(`API 34 guest Toybox nc help:\n${(help.stdout + help.stderr).trimEnd()}`)
   const fixture = await listen(t, EMULATOR_HOST_ALIAS)
   const { port } = fixture.address()
   t.after(await bridgeEmulatorPorts([port]))
-  const [[upstream]] = await Promise.all([
-    once(fixture, 'connection'),
-    run('adb', ['shell', 'toybox', 'nc', '-z', '-w', '5', EMULATOR_HOST_ALIAS, String(port)], { timeout: 8000 }),
+  const accepted = once(fixture, 'connection')
+  const challenge = randomBytes(16).toString('hex')
+  const guest = run('adb', ['shell', '-T', 'toybox', 'nc', '-w', '5', '-q', '2', EMULATOR_HOST_ALIAS, String(port)], { timeout: 8000 })
+  const { stdin, stdout } = guest.child
+  t.after(() => guest.child.kill())
+  // Keep stdin open until the echo arrives so a FIN cannot close the relay first.
+  const echoed = readBytes(stdout, challenge.length).finally(() => stdin.end())
+  const sent = new Promise((resolve, reject) => {
+    stdin.once('error', reject)
+    stdin.write(challenge, error => error ? reject(error) : resolve())
+  })
+  const [{ stdout: response }, [upstream]] = await Promise.all([
+    guest, accepted, sent, echoed,
   ])
   assert.equal(upstream.localAddress, EMULATOR_HOST_ALIAS)
   assert.equal(upstream.remoteAddress, HOST_LOOPBACK)
+  assert.equal(response, challenge, 'Android guest must receive the exact bytes echoed by the fixture')
 })
