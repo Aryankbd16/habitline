@@ -34,6 +34,21 @@ async function listen(t, address, port = 0, credentials = null) {
   return server
 }
 
+async function acceptConnection(fixture) {
+  let addresses
+  function captureAddresses(socket) {
+    // The socket may have closed by the time the guest finishes reading.
+    addresses = { localAddress: socket.localAddress, remoteAddress: socket.remoteAddress }
+  }
+  fixture.once('connection', captureAddresses)
+  try {
+    const [socket] = await once(fixture, 'connection')
+    return { socket, addresses }
+  } finally {
+    fixture.off('connection', captureAddresses)
+  }
+}
+
 async function readBytes(socket, length) {
   let bytes = Buffer.alloc(0)
   for await (const chunk of socket.iterator({ destroyOnReturn: false })) {
@@ -43,20 +58,18 @@ async function readBytes(socket, length) {
   return bytes
 }
 
-test('emulator gateway forwards opaque bytes and closes active sockets', { timeout: 5000 }, async t => {
+test('emulator gateway forwards opaque bytes and retains accepted addresses after closing sockets', { timeout: 5000 }, async t => {
   assert.equal(EMULATOR_HOST_ALIAS, '10.0.2.2')
   const fixture = await listen(t, fixtureAddress)
   const { port } = fixture.address()
   const stop = await bridgeEmulatorPorts([port], fixtureAddress)
   t.after(stop)
 
-  const accepted = once(fixture, 'connection')
+  const accepted = acceptConnection(fixture)
   const guest = net.connect({ port, host: HOST_LOOPBACK })
   t.after(() => guest.destroy())
   await once(guest, 'connect')
-  const [upstream] = await accepted
-  assert.equal(upstream.localAddress, fixtureAddress)
-  assert.equal(upstream.remoteAddress, HOST_LOOPBACK)
+  const { socket: upstream, addresses } = await accepted
   const message = Buffer.from([0x16, 0x03, 0x03, 0x00, 0xff])
   guest.write(message)
   assert.deepEqual(await readBytes(guest, message.length), message)
@@ -64,6 +77,7 @@ test('emulator gateway forwards opaque bytes and closes active sockets', { timeo
   const gone = Promise.all([once(guest, 'close'), once(upstream, 'close')])
   await stop()
   await gone
+  assert.deepEqual(addresses, { localAddress: fixtureAddress, remoteAddress: HOST_LOOPBACK })
   await listen(t, HOST_LOOPBACK, port)
 })
 
@@ -101,7 +115,7 @@ test('Android guest reaches the fixture through 10.0.2.2', {
   const fixture = await listen(t, EMULATOR_HOST_ALIAS)
   const { port } = fixture.address()
   t.after(await bridgeEmulatorPorts([port]))
-  const accepted = once(fixture, 'connection')
+  const accepted = acceptConnection(fixture)
   const challenge = randomBytes(16)
   const guest = run('adb', ['shell', '-T', 'toybox', 'nc', '-w', '5', '-q', '2', EMULATOR_HOST_ALIAS, String(port)], {
     encoding: 'buffer',
@@ -115,10 +129,9 @@ test('Android guest reaches the fixture through 10.0.2.2', {
     stdin.once('error', reject)
     stdin.write(challenge, error => error ? reject(error) : resolve())
   })
-  const [{ stdout: response }, [upstream]] = await Promise.all([
+  const [{ stdout: response }, { addresses }] = await Promise.all([
     guest, accepted, sent, echoed,
   ])
-  assert.equal(upstream.localAddress, EMULATOR_HOST_ALIAS)
-  assert.equal(upstream.remoteAddress, HOST_LOOPBACK)
+  assert.deepEqual(addresses, { localAddress: EMULATOR_HOST_ALIAS, remoteAddress: HOST_LOOPBACK })
   assert.deepEqual(response, challenge, 'Android guest must receive the exact bytes echoed by the fixture')
 })
