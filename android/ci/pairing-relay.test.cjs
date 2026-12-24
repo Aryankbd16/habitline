@@ -102,8 +102,11 @@ test('Android guest reaches the fixture through 10.0.2.2', {
   const { port } = fixture.address()
   t.after(await bridgeEmulatorPorts([port]))
   const accepted = once(fixture, 'connection')
-  const challenge = randomBytes(16).toString('hex')
-  const guest = run('adb', ['shell', '-T', 'toybox', 'nc', '-w', '5', '-q', '2', EMULATOR_HOST_ALIAS, String(port)], { timeout: 8000 })
+  const challenge = randomBytes(16)
+  const guest = run('adb', ['shell', '-T', 'toybox', 'nc', '-w', '5', '-q', '2', EMULATOR_HOST_ALIAS, String(port)], {
+    encoding: 'buffer',
+    timeout: 8000,
+  })
   const { stdin, stdout } = guest.child
   t.after(() => guest.child.kill())
   // Keep stdin open until the echo arrives so a FIN cannot close the relay first.
@@ -117,5 +120,5 @@ test('Android guest reaches the fixture through 10.0.2.2', {
   ])
   assert.equal(upstream.localAddress, EMULATOR_HOST_ALIAS)
   assert.equal(upstream.remoteAddress, HOST_LOOPBACK)
-  assert.equal(response, challenge, 'Android guest must receive the exact bytes echoed by the fixture')
+  assert.deepEqual(response, challenge, 'Android guest must receive the exact bytes echoed by the fixture')
 })
