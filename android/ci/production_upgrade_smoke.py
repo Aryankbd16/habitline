@@ -26,6 +26,8 @@ PROFILE = "UpgradeCheck"
 HABIT = "⭐ UpgradeHistory"
 NEW_HABIT = "UpgradeToday"
 PAIRED = "Paired. The laptop verified this device’s certificate."
+PAIRING_DIALOG = "Enter pairing details"
+PAIRING_TEXT_CHUNK = 64
 
 
 def require(condition, message):
@@ -202,17 +204,67 @@ def fixture_client(directory):
 
 
 def enter_pairing_text(hint, value):
-    field = visible_node(hint, lambda node: node.get("class") == "android.widget.EditText"
-                         and node.get("text") == hint)
-    touch(field)
-    require(re.fullmatch(r"[A-Za-z0-9:._-]+", value), "Unexpected fixture pairing text")
+    require(re.fullmatch(r"[A-Za-z0-9:._-]{1,4000}", value), "Unexpected fixture pairing text")
+    observed = {}
+
+    def read(expected, focused):
+        try:
+            tree = hierarchy()
+        except (subprocess.SubprocessError, OSError, ElementTree.ParseError):
+            observed.update(dialog=None, editors=[])
+            return None
+        nodes = [node for node in tree.iter("node") if node.get("package") == "com.habitline"]
+        dialog = any(node.get("text") == PAIRING_DIALOG for node in nodes)
+        editors = []
+        match = None
+        for node in nodes:
+            if node.get("class") != "android.widget.EditText":
+                continue
+            text = node.get("text", "")
+            bounds = tuple(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
+            visible = len(bounds) == 4 and bounds[0] < bounds[2] and bounds[1] < bounds[3]
+            enabled = node.get("enabled") == "true"
+            has_focus = node.get("focused") == "true"
+            editors.append(dict(length=len(text), visible=visible, enabled=enabled, focused=has_focus,
+                                expected_prefix=expected.startswith(text)))
+            if dialog and visible and enabled and text == expected and (has_focus or not focused):
+                match = node
+        observed.update(dialog=dialog, editors=editors)
+        return match
+
+    def confirm(description, expected, focused=True):
+        return wait_for(description, lambda: read(expected, focused))
+
+    progress = 0
+    stage = "find field"
     try:
-        adb("shell", "input", "text", value)
-    except (subprocess.SubprocessError, OSError):
-        raise AssertionError(f"Could not enter {hint}") from None
-    visible_node(f"completed {hint} entry", lambda node: node.get("text") == value)
+        field = confirm(f"visible and enabled {hint} field", hint, focused=False)
+        stage = "focus field"
+        touch(field)
+        confirm(f"input focus on {hint}", hint)
+        # Android's input command synthesizes individual key events. Check the
+        # focused editor after each batch before sending any additional events.
+        for start in range(0, len(value), PAIRING_TEXT_CHUNK):
+            end = min(start + PAIRING_TEXT_CHUNK, len(value))
+            stage = f"type characters {start + 1}–{end}"
+            subprocess.run(["adb", "shell", "input", "text", value[start:end]],
+                           capture_output=True, check=True, timeout=30)
+            stage = f"read back {end} characters"
+            confirm(f"{hint} input through character {end} of {len(value)}", value[:end])
+            progress = end
+    except (AssertionError, subprocess.SubprocessError, OSError):
+        # Command exceptions can contain the offer, so use only the saved metadata.
+        print(f"Pairing input diagnostics for {hint}: stage={stage}, verified={progress}/{len(value)}, "
+              f"active_dialog={observed.get('dialog')}, editors={observed.get('editors', [])}", flush=True)
+        raise AssertionError(f"Could not verify {hint} entry after {progress} of {len(value)} characters") from None
+    print(f"Verified {hint} in the focused dialog field ({progress} characters).", flush=True)
+
+
+def dismiss_pairing_keyboard():
     if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        wait_for("pairing keyboard to close", lambda:
+                 True if "mInputShown=false" in adb("shell", "dumpsys", "input_method") else None)
 
 
 def registered_device(request):
@@ -234,7 +286,10 @@ def pair_baseline(directory):
         json.dumps(offer, separators=(",", ":")).encode()).decode().rstrip("=")
     enter_pairing_text("Laptop Wi-Fi IP address", offer["ip"])
     enter_pairing_text("One-time pairing code from laptop Settings", manual)
-    touch(visible_node("pairing details confirmation", lambda node: node.get("resource-id") == "android:id/button1"))
+    dismiss_pairing_keyboard()
+    touch(visible_node("enabled pairing details confirmation", lambda node:
+                       node.get("package") == "com.habitline" and node.get("resource-id") == "android:id/button1"
+                       and node.get("enabled") == "true" and node.get("text", "").lower() == "ok"))
     detail = find("pair_detail", scroll=True).get("text", "")
     require("".join(ch for ch in detail.split("Laptop fingerprint ", 1)[-1] if not ch.isspace()) ==
             offer["fingerprint"], "Displayed laptop fingerprint differs from the fixture")
