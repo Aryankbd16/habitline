@@ -84,8 +84,8 @@ def verify_stage_d():
     text_node("10 XP · 90 to level 2")
 
     tap("nav_dashboard")
-    tap("checkButton", selected="true", enabled="true")
-    find("daily_percent", text="0%")
+    tap("checkButton", selected="true", enabled="true", scroll=True)
+    find("daily_percent", text="0%", scroll="up")
     tap("nav_progress")
     text_node("Rewards", click=True)
     text_node("0 XP · 100 to level 2")
