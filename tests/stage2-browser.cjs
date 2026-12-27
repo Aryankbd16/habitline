@@ -10,6 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const Database = require('better-sqlite3')
 const { syncStore } = require('../server/sync-store.cjs')
 const { describeBrowserOutput, describeCommand, linuxEdgeSnapshot } = require('./fixtures/edge-startup-diagnostics.cjs')
+const { EdgeStartupTimeout, waitForEdgePage } = require('./fixtures/edge-readiness.cjs')
 
 const work = mkdtempSync(join(tmpdir(), 'habitline-browser-'))
 const children = []
@@ -38,9 +39,22 @@ async function waitFor(check, label) {
 }
 
 async function startEdge() {
+  const attempts = process.platform === 'linux' ? 2 : 1
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await startEdgeAttempt(attempt)
+    } catch (error) {
+      if (!(error instanceof EdgeStartupTimeout) || attempt === attempts) throw error
+      console.warn(error.message)
+      console.warn('Retrying Edge startup once with a fresh browser profile.')
+    }
+  }
+}
+
+async function startEdgeAttempt(attempt) {
   const linux = process.platform === 'linux'
   const exe = process.env.EDGE_EXE || (linux ? 'microsoft-edge' : 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe')
-  const profile = join(work, 'edge-profile')
+  const profile = join(work, `edge-profile-${attempt}`)
   const args = ['--headless=new', '--ignore-certificate-errors', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--remote-debugging-port=0', '--user-data-dir=' + profile]
   const env = { ...process.env }
@@ -51,18 +65,19 @@ async function startEdge() {
   }
   args.push('about:blank')
   const edge = start(exe, args, { env, detached: linux, stdio: ['ignore', 'pipe', 'pipe'] })
+  const entry = children.at(-1)
   let stdout = ''
   let stderr = ''
   let spawnError
   edge.on('error', (error) => { spawnError = error })
   edge.stdout.on('data', (chunk) => { stdout = (stdout + chunk).slice(-16384) })
   edge.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-16384) })
-  const fail = (reason) => {
+  const fail = (reason, ErrorType = Error) => {
     let status = 'still running'
     if (spawnError) status = 'spawn failed'
     else if (edge.exitCode !== null || edge.signalCode !== null) status = `exit code ${edge.exitCode}, signal ${edge.signalCode}`
     const details = [
-      `Edge startup failed: ${reason} (PID ${edge.pid ?? 'unassigned'}, ${status})`,
+      `Edge startup attempt ${attempt} failed: ${reason} (PID ${edge.pid ?? 'unassigned'}, ${status})`,
       `Command: ${linux ? describeCommand([exe, ...args], args, profile) : exe + ' ' + args.join(' ')}`,
       `Edge stdout:\n${linux ? describeBrowserOutput(stdout) : stdout.trim() || '(empty)'}`,
       `Edge stderr:\n${linux ? describeBrowserOutput(stderr) : stderr.trim() || '(empty)'}`,
@@ -74,40 +89,44 @@ async function startEdge() {
         details.push('Linux Edge startup snapshot unavailable')
       }
     }
-    const error = new Error(details.join('\n'))
+    const error = new ErrorType(details.join('\n'))
     error.linuxEdgeStartup = linux
     return error
   }
 
-  const deadline = Date.now() + 20000
-  let readiness = 'Edge did not publish a DevTools port'
-  do {
-    if (spawnError) throw fail(linux ? `could not spawn Edge (${spawnError.code || spawnError.name})` : spawnError.message)
-    if (edge.exitCode !== null || edge.signalCode !== null) throw fail('process exited before DevTools became ready')
-    let port
+  try {
+    return await waitForEdgePage({
+      checkProcess() {
+        if (spawnError) throw fail(linux ? `could not spawn Edge (${spawnError.code || spawnError.name})` : spawnError.message)
+        if (edge.exitCode !== null || edge.signalCode !== null) throw fail('process exited before DevTools became ready')
+      },
+      readPort() {
+        try {
+          const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim()
+          if (port) return port
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw fail(`could not read DevToolsActivePort: ${linux ? error.code || error.name : error.message}`)
+        }
+        return `${stderr}\n${stdout}`.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\//)?.[1]
+      },
+      onPort(port, elapsed) {
+        console.log(`Edge startup attempt ${attempt} published DevTools port ${port} in ${elapsed} ms.`)
+      },
+    })
+  } catch (error) {
+    if (!(error instanceof EdgeStartupTimeout)) throw error
+    const diagnostic = fail(error.message, EdgeStartupTimeout)
     try {
-      port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim()
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw fail(`could not read DevToolsActivePort: ${linux ? error.code || error.name : error.message}`)
+      await stopChild(entry)
+    } catch (cleanupError) {
+      console.warn(diagnostic.message)
+      throw new Error('Edge startup cleanup failed', { cause: cleanupError })
     }
-    if (!port) port = `${stderr}\n${stdout}`.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\//)?.[1]
-    if (/^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535) {
-      const endpoint = `http://127.0.0.1:${port}/json/list`
-      try {
-        const response = await fetch(endpoint, { signal: AbortSignal.timeout(1000) })
-        if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        const tabs = await response.json()
-        const page = tabs.find((tab) => tab.type === 'page' && tab.webSocketDebuggerUrl)
-        if (page) return page.webSocketDebuggerUrl
-        readiness = `${endpoint} did not list a debuggable page`
-      } catch (error) {
-        const detail = linux && !/^HTTP \d{3}$/.test(error.message) ? error.name : error.message
-        readiness = `${endpoint} was not ready: ${error.cause?.code ?? detail}`
-      }
-    }
-    await delay(150)
-  } while (Date.now() < deadline)
-  throw fail(`timed out waiting for a debuggable page. ${readiness}`)
+    edge.stdout.destroy()
+    edge.stderr.destroy()
+    children.splice(children.indexOf(entry), 1)
+    throw diagnostic
+  }
 }
 
 async function main() {

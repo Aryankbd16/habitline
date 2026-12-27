@@ -19,6 +19,29 @@ def signer_output(v2="true", v3="true"):
 
 
 class SigningPolicy(unittest.TestCase):
+    def test_upgrade_candidate_requires_both_gates_on_the_exact_push_commit(self):
+        commit = "a" * 40
+        run = dict(status="completed", conclusion="success", event="push", run_attempt=2,
+                   head_sha=commit, head_branch=evidence.BRANCH, head_repository={"full_name": evidence.REPO},
+                   path=".github/workflows/android-apk.yml")
+        jobs = [dict(name=name, conclusion="success", steps=[dict(name=gate, conclusion="success")])
+                for name, gate in (("build", "Require completed Android regression checks"),
+                                   ("web-regressions", "Require completed web regression checks"))]
+        with patch.object(evidence, "api", side_effect=[run, {"jobs": jobs}]) as api:
+            evidence.require_candidate_regressions("42", commit)
+            self.assertEqual(api.call_args.args, ("actions/runs/42/attempts/2/jobs?per_page=100",))
+        for invalid in (dict(run, head_sha="b" * 40), dict(run, event="workflow_dispatch"),
+                        dict(run, head_branch="main"), dict(run, conclusion="failure")):
+            with patch.object(evidence, "api", return_value=invalid), \
+                    self.assertRaisesRegex(ValueError, "exact checkpoint commit"):
+                evidence.require_candidate_regressions("42", commit)
+        for job in jobs:
+            job["steps"][0]["conclusion"] = "skipped"
+            with patch.object(evidence, "api", side_effect=[run, {"jobs": jobs}]), \
+                    self.assertRaisesRegex(ValueError, "regression gate"):
+                evidence.require_candidate_regressions("42", commit)
+            job["steps"][0]["conclusion"] = "success"
+
     def setUp(self):
         self.registry = json.loads(gate.REGISTRY.read_text())
         self.entry = self.registry["production"]

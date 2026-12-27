@@ -7,6 +7,10 @@ on:
         description: Full checkpoint commit SHA to validate
         required: true
         type: string
+      candidate_regression_run:
+        description: Successful Android APK push run ID for candidate upload (leave empty for validation only)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -58,6 +62,14 @@ jobs:
           grep -Fx 'distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip' gradle/wrapper/gradle-wrapper.properties
           grep -Fx 'distributionSha256Sum=544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da2009b961d' gradle/wrapper/gradle-wrapper.properties
 
+      - name: Require both regression gates for candidate delivery
+        if: inputs.candidate_regression_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSION_RUN: ${{ inputs.candidate_regression_run }}
+        run: |
+          PYTHONPATH=android/ci python3 -B -c 'import os; from release_evidence import require_candidate_regressions; require_candidate_regressions(os.environ["REGRESSION_RUN"], os.environ["GITHUB_SHA"])'
+
       - name: Prepare Android tools and JDK 17
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0' 'platform-tools'
@@ -105,6 +117,20 @@ jobs:
           digest=$(python3 -c 'import json; print(json.load(open("release/evidence.json"))["apkSHA256"])')
           [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           printf '%s  release/current.apk\n' "$digest" | sha256sum --check
+
+      - name: Name the verified upgrade candidate
+        if: inputs.candidate_regression_run != ''
+        run: mv release/current.apk release/habitline-1.8-evolution-upgrade-candidate.apk
+
+      - name: Upload verified upgrade candidate
+        if: inputs.candidate_regression_run != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habitline-upgrade-candidate-1.8-evolution-code10-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            release/habitline-1.8-evolution-upgrade-candidate.apk
+            release/evidence.json
+          if-no-files-found: error
 
       - name: Remove runner-local APKs
         if: always()

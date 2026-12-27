@@ -135,3 +135,19 @@ def published_baseline(target, baseline):
                 any(step["name"] in ("Publish approved APK", "Upload verified signed APK") and
                     step["conclusion"] == "success" for step in job["steps"])
                 for job in jobs), "Previous APK publication step did not succeed")
+
+
+def require_candidate_regressions(run_id, commit):
+    require(re.fullmatch(r"[1-9][0-9]*", run_id) and re.fullmatch(r"[0-9a-f]{40}", commit),
+            "Invalid candidate regression run or commit")
+    run = api(f"actions/runs/{run_id}")
+    require(run["status"] == "completed" and run["conclusion"] == "success" and run["event"] == "push"
+            and run["path"] == ".github/workflows/android-apk.yml" and run["head_branch"] == BRANCH
+            and run["head_sha"] == commit and run["head_repository"]["full_name"].lower() == REPO.lower(),
+            "Candidate requires successful push CI for this exact checkpoint commit")
+    jobs = api(f"actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs?per_page=100")["jobs"]
+    for job_name, gate in (("build", "Require completed Android regression checks"),
+                           ("web-regressions", "Require completed web regression checks")):
+        require(any(job["name"] == job_name and job["conclusion"] == "success" and
+                    any(step["name"] == gate and step["conclusion"] == "success" for step in job["steps"])
+                    for job in jobs), f"Candidate requires the successful {job_name} regression gate")
