@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import LocalPairing from '../components/LocalPairing'
 import LocalSync from '../components/LocalSync'
+import { ReminderSettings } from '../components/BrowserReminders'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useTheme, ACCENT_OPTIONS } from '../context/ThemeContext'
@@ -183,6 +184,9 @@ export default function Settings() {
         </SettingsRow>
       </Section>
 
+      <Section title="Browser reminders">
+        <ReminderSettings />
+      </Section>
       <Section title="Synchronization">
         <LocalSync />
       </Section>

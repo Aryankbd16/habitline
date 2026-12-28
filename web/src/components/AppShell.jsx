@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { useHabits } from '../context/HabitsContext'
+import { useAuth } from '../context/AuthContext'
 import AddHabitModal from './AddHabitModal'
 
 const NAV_ITEMS = [
@@ -25,7 +26,11 @@ const NAV_ITEMS = [
 ]
 
 export default function AppShell() {
-  const { loading, error, reload, awards, dismissAwards } = useHabits()
+  const { offlineSession } = useAuth()
+  const { loading, error, reload, awards, dismissAwards, habits, snapshotError, pending, syncing,
+    queueError, retryPending, discardPending } = useHabits()
+  const offline = Boolean(offlineSession || snapshotError || !navigator.onLine)
+  const pendingCount = pending.filter((intent) => !intent.error).length
   const [addOpen, setAddOpen] = useState(false)
 
   return (
@@ -95,8 +100,8 @@ export default function AppShell() {
         <div className="pt-3 border-t border-[var(--border-color)] px-2">
           <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] font-medium">
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Online
+              <span className={'w-2 h-2 rounded-full ' + (offline || error ? 'bg-amber-500' : 'bg-emerald-500')} />
+              {offline ? 'Offline' : error ? 'Disconnected' : loading ? 'Connecting' : 'Online'}
             </span>
             <span className="font-mono-num text-[10px] uppercase tracking-wider">v2.4 Pro</span>
           </div>
@@ -106,6 +111,21 @@ export default function AppShell() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         <main className="flex-1 px-4 sm:px-6 md:px-10 pt-6 pb-28 md:pb-12 max-w-5xl w-full mx-auto">
+          {offline && <p role="status" className="mb-3 text-sm text-amber-500">
+            Offline mode. Showing the last saved tracker data. New completion changes wait for the server.
+          </p>}
+          {pending.length > 0 && <div className="mb-4 space-y-2 text-sm">
+            {pendingCount > 0 && <p role="status">{pendingCount} completion {pendingCount === 1 ? 'change' : 'changes'} awaiting confirmation.{' '}
+              <button type="button" className="underline" disabled={syncing} onClick={retryPending}>Retry now</button>
+            </p>}
+            {pendingCount > 0 && queueError && <p role="alert">{queueError}</p>}
+            {pending.filter((intent) => intent.error).map((intent) => <div key={intent.operation.id}>
+              <p role="alert">{habits.find(({ id }) => id === intent.habitId)?.name ?? 'Habit'} · {intent.date} · {intent.error}</p>
+              <button type="button" className="underline" onClick={() => {
+                if (confirm('Discard this pending change?')) discardPending(intent)
+              }}>Discard pending change</button>
+            </div>)}
+          </div>}
           {error && (
             <div role="alert" className="mb-6 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 shadow-sm flex items-center justify-between gap-3 text-sm animate-rise">
               <p className="text-rose-400 font-medium">Could not load habit data. {error}</p>

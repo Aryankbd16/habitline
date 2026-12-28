@@ -2,7 +2,6 @@ import { api } from './api'
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
-export const getGoals = async () => (await api('/goals?timeZone=' + encodeURIComponent(timeZone()))).goals
 export const getMilestones = async () => (await api('/milestones?timeZone=' + encodeURIComponent(timeZone()))).milestones
 
 export function saveGoal(goal, id) {

@@ -6,6 +6,7 @@ import App from './App.jsx'
 import { AuthProvider } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
 import { HabitsProvider } from './context/HabitsContext'
+import { ReminderScheduler } from './components/BrowserReminders'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -13,6 +14,7 @@ createRoot(document.getElementById('root')).render(
       <ThemeProvider>
         <AuthProvider>
           <HabitsProvider>
+            <ReminderScheduler />
             <App />
           </HabitsProvider>
         </AuthProvider>

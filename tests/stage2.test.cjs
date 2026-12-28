@@ -16,7 +16,9 @@ test('Stage 2 API preserves legacy data and scopes persistent sessions and write
   source.close()
   let proc, origin
   async function start() {
-    proc = spawn(process.execPath, ['server/index.cjs'], { env: { ...process.env, PORT: '0', HOST: '127.0.0.1', NODE_ENV: 'test', DATABASE_PATH: databasePath } })
+    proc = spawn(process.execPath, ['--require', './tests/fixtures/browser-pairing-network.cjs', 'server/index.cjs'], {
+      env: { ...process.env, PORT: '0', HOST: '127.0.0.1', NODE_ENV: 'test', DATABASE_PATH: databasePath },
+    })
     const [message] = await Promise.race([
       once(proc.stdout, 'data'),
       once(proc, 'exit').then(([code]) => { throw new Error('Server exited with code ' + code) }),

@@ -44,22 +44,26 @@ export function pointsPossibleOnDate(habits, completions = []) {
   return habits.reduce((total, habit) => total + pointsFor(habit, done.get(habit.id)), 0)
 }
 
-export function summarizeDay(habits, completions, date) {
+export function summarizeDay(habits, completions, date, { includeLoggedOpportunities = false } = {}) {
   const done = completions.filter((completion) => completion.date === date)
   const doneIds = new Set(done.map((completion) => completion.habitId))
-  const scheduled = habits.flatMap((habit) => {
-    if (isFlexibleFrequency(scheduleOn(habit, date).frequency)) return []
-    if (!doneIds.has(habit.id) && !isHabitScheduledOn(habit, date)) return []
-    const schedule = habit.scheduleHistory?.find((entry) => date < entry.until)
-    return [{ ...habit, points: schedule?.points ?? habit.points }]
-  })
+  const scheduled = []
+  const activity = []
+  for (const habit of habits) {
+    const schedule = scheduleOn(habit, date)
+    const fixedOpportunity = !isFlexibleFrequency(schedule.frequency) && isHabitScheduledOn(habit, date)
+    const logged = doneIds.has(habit.id)
+    const occurrence = schedule === habit ? habit : { ...habit, points: schedule.points ?? habit.points }
+    if (fixedOpportunity || (includeLoggedOpportunities && logged)) scheduled.push(occurrence)
+    if (logged) activity.push(occurrence)
+  }
   return {
     scheduled, done, doneIds,
     completed: scheduled.filter((habit) => doneIds.has(habit.id)).length,
     completion: completionPercent(scheduled, done),
     focus: focusScore(scheduled, done),
-    earned: pointsEarnedOnDate(scheduled, done) + pointsEarnedOnDate(habits.filter(
-      (habit) => isFlexibleFrequency(scheduleOn(habit, date).frequency)), done),
+    earned: pointsEarnedOnDate(activity, done),
+    scheduledEarned: pointsEarnedOnDate(scheduled, done),
     possible: pointsPossibleOnDate(scheduled, done),
   }
 }
@@ -86,7 +90,8 @@ export function periodProgress(habits, completions, dates) {
  * A day where the habit was not scheduled does not break the streak.
  */
 export function currentStreak(habit, completionDatesSet, asOfDate = todayStr()) {
-  if (habit.isArchived || isFlexibleFrequency(scheduleOn(habit, asOfDate).frequency)) return 0
+  const schedule = scheduleOn(habit, asOfDate)
+  if (!completionDatesSet.size || schedule.isArchived || isFlexibleFrequency(schedule.frequency)) return 0
   const start = earliestSchedule(habit, asOfDate)
   let streak = 0
   let cursor = asOfDate

@@ -16,7 +16,8 @@ export default function HabitCard({
   onRelationships,
   canComplete = true,
 }) {
-  const { setCompletion } = useHabits()
+  const { setCompletion, pending: outbox } = useHabits()
+  const queued = outbox.some((intent) => intent.habitId === habit.id && intent.date === date)
   const pending = useRef(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -113,6 +114,7 @@ export default function HabitCard({
               <span>{streak}d streak</span>
             </span>
           )}
+          {queued && <span className="text-xs text-[var(--text-muted)]">Pending confirmation</span>}
 
           {relatedHabits.length > 0 && (
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-muted)] truncate bg-[var(--bg-surface-elevated)] px-2 py-0.5 rounded-md border border-[var(--border-color)]">
@@ -144,7 +146,7 @@ export default function HabitCard({
       {/* Completion Button */}
       {canComplete && (
         <button
-          disabled={saving}
+          disabled={saving || queued}
           onClick={changeCompletion}
           aria-pressed={isCompleted}
           aria-label={isCompleted ? `Mark ${habit.name} as not done` : `Mark ${habit.name} as done`}

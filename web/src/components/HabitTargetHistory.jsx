@@ -9,11 +9,13 @@ export default function HabitTargetHistory({ habit, completions, today }) {
   const [draft, setDraft] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [historyLimit, setHistoryLimit] = useState(7)
   const versions = habit.evolution ?? []
   const previous = versions.at(-1)
   const versionsById = new Map(versions.map((version) => [version.id, version]))
-  const recent = completions.filter((mark) => mark.habitId === habit.id && mark.date <= today)
-    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7)
+  const history = completions.filter((mark) => mark.habitId === habit.id && mark.date <= today)
+    .sort((a, b) => b.date.localeCompare(a.date))
+  const recent = history.slice(0, historyLimit)
 
   function openForm() {
     setError('')
@@ -103,6 +105,8 @@ export default function HabitTargetHistory({ habit, completions, today }) {
             })}
           </ul>
         ) : <p className="text-[var(--text-muted)]">No completions yet.</p>}
+        {history.length > historyLimit && <button type="button" className={buttonClass}
+          onClick={() => setHistoryLimit((limit) => limit + 30)}>Show more completions</button>}
       </section>
     </div>
   )

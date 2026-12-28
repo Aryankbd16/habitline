@@ -1,0 +1,57 @@
+name: Web parity checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify the tested commit
+        env:
+          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_COMMIT) { throw 'Unexpected checkout' }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix web
+      - name: Run API, legacy database, backup, sync and web logic tests
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP 'habitline-web-fixtures'
+          node tests/fixtures/seed-legacy-databases.cjs $fixtures
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HABITLINE_TEST_SOURCE = Join-Path $fixtures 'legacy.db'
+          $env:HABITLINE_PHASE4_TEST_SOURCE = Join-Path $fixtures 'before-phase4.db'
+          node --test tests/*.test.cjs
+      - name: Lint web source
+        run: npm --prefix web run lint
+      - name: Build the production PWA
+        run: npm --prefix web run build
+      - name: Run Edge regressions against the production PWA
+        run: |
+          $paths = @(
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+          )
+          $env:EDGE_EXE = $paths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$env:EDGE_EXE) { throw 'Microsoft Edge is not installed on the runner' }
+          $env:HABITLINE_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP 'habitline-screenshots'
+          node tests/stage2-browser.cjs --preview
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habitline-browser-screenshots
+          path: ${{ runner.temp }}/habitline-screenshots

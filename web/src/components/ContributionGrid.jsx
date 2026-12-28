@@ -6,7 +6,7 @@ export default function ContributionGrid({ days = 119, intensityFor, todayGlow =
   const dates = lastNDays(days)
   const today = todayStr()
 
-  const firstDow = dayOfWeek(dates[0])
+  const firstDow = (dayOfWeek(dates[0]) + 6) % 7
   const padded = Array(firstDow).fill(null).concat(dates)
   const weeks = []
   for (let i = 0; i < padded.length; i += 7) {

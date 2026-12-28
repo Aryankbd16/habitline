@@ -43,12 +43,17 @@ module.exports = function installGame({ app, db, requireUser, habitOut, localTod
     ON CONFLICT(completion_id,kind) DO NOTHING
   `)
   const datesFor = db.prepare('SELECT date FROM completions WHERE user_id=? AND habit_id=? AND date<=? ORDER BY date')
+  const achievements = db.prepare(`
+    SELECT kind,subject_id AS subjectId,title,description,earned_on AS earnedOn
+    FROM milestones WHERE user_id=? ORDER BY earned_on DESC, rowid DESC
+  `)
+  const listAchievements = (account) => achievements.all(account)
 
   function badge(userId, kind, subject, title, description, day) {
     award.run(userId, kind, String(subject), title, description, day)
   }
 
-  function mark(userId, row, completionId, day) {
+  function mark(userId, row, completionId, day, today = day) {
     const before = snapshot(userId).level
     const amount = initialXP.get(userId, row.id, day)?.amount ?? row.xp_value
     if (!event.run(completionId, 'award', userId, row.id, day, amount, new Date().toISOString()).changes) return
@@ -59,12 +64,12 @@ module.exports = function installGame({ app, db, requireUser, habitOut, localTod
     const tracked = db.prepare(`
       SELECT c.date FROM completions c JOIN xp_events e ON e.completion_id=c.id AND e.kind='award'
       WHERE c.user_id=? AND c.date<=? ORDER BY c.date, c.id LIMIT 500
-    `).all(userId, day)
+    `).all(userId, today)
     for (const count of [1, 7, 100, 500]) {
       if (tracked.length >= count) badge(userId, 'tracked-completions', count, count + (count === 1 ? ' tracked completion' : ' tracked completions'), 'Logged ' + count + ' in-app habit completions.', tracked[count - 1].date)
     }
     const habit = habitOut(row)
-    const dates = datesFor.all(userId, row.id, day).map(({ date }) => date)
+    const dates = datesFor.all(userId, row.id, today).map(({ date }) => date)
     const best = longestStreak(habit, dates)
     for (const count of [3, 14, 30, 100]) {
       if (best >= count) badge(userId, 'streak-' + count, row.id, row.name, 'Completed ' + count + ' consecutive scheduled occurrences.', firstStreakDate(habit, dates, count))
@@ -78,17 +83,13 @@ module.exports = function installGame({ app, db, requireUser, habitOut, localTod
 
   app.get('/api/game', requireUser, (req, res) => {
     const today = localToday(req.query.timeZone)
-    const achievements = db.prepare(`
-      SELECT kind,subject_id AS subjectId,title,description,earned_on AS earnedOn
-      FROM milestones WHERE user_id=? ORDER BY earned_on DESC, rowid DESC
-    `).all(req.userId)
     const activity = db.prepare(`
       SELECT kind,day,amount,at FROM xp_events WHERE user_id=? ORDER BY at DESC,rowid DESC LIMIT 25
     `).all(req.userId)
     const bestStreak = db.prepare('SELECT * FROM habits WHERE user_id=?').all(req.userId).reduce((best, row) =>
       Math.max(best, longestStreak(habitOut(row), datesFor.all(req.userId, row.id, today).map(({ date }) => date))), 0)
-    res.json({ ...snapshot(req.userId), achievements, activity, bestStreak })
+    res.json({ ...snapshot(req.userId), achievements: listAchievements(req.userId), activity, bestStreak })
   })
 
-  return { mark, reverse, remove, snapshot, badge }
+  return { mark, reverse, remove, snapshot, badge, listAchievements }
 }
