@@ -33,6 +33,8 @@ const emptyForm = {
   priority: 'medium',
   startDate: todayStr(),
   reminderTimes: [],
+  targetQuantity: '',
+  targetUnit: '',
 }
 
 export default function AddHabitModal({ open, onClose, editingHabit }) {
@@ -106,6 +108,9 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
       if (editingHabit) {
         await editHabit(editingHabit.id, payload)
       } else {
+        const quantity = form.targetQuantity.trim()
+        const unit = form.targetUnit.trim()
+        if (quantity || unit) payload.initialTarget = { quantity, unit }
         await addHabit(payload)
       }
       onClose()
@@ -123,6 +128,17 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
   return (
     <Modal open={open} onClose={onClose} title={editingHabit ? 'Edit habit' : 'Create new habit'} maxWidth="max-w-lg">
       <form onSubmit={handleSubmit} className="space-y-5">
+        {!editingHabit && (
+          <fieldset className="grid grid-cols-2 gap-2 text-sm">
+            <legend className="mb-2 font-semibold">Measured target (optional)</legend>
+            <input aria-label="Initial target quantity" placeholder="Quantity" inputMode="decimal"
+              value={form.targetQuantity} onChange={(event) => setForm({ ...form, targetQuantity: event.target.value })}
+              maxLength={11} className="min-w-0 rounded-lg border border-[var(--border-color)] px-3 py-2" />
+            <input aria-label="Initial measurement unit" placeholder="Unit, e.g. pages" maxLength={40}
+              value={form.targetUnit} onChange={(event) => setForm({ ...form, targetUnit: event.target.value })}
+              className="min-w-0 rounded-lg border border-[var(--border-color)] px-3 py-2" />
+          </fieldset>
+        )}
         {/* Habit Name & Current Icon */}
         <div>
           <label className="block text-xs font-bold text-[var(--text-subtle)] uppercase tracking-wider mb-2">

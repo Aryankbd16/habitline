@@ -4,11 +4,18 @@ import { todayStr } from './dateUtils'
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 export async function createHabit(input) {
+  const { initialTarget, ...habitInput } = input
   const { habit } = await api('/habits', {
     method: 'POST',
-    body: { timeZone: timeZone(), habit: { ...input, startDate: input.startDate || todayStr() } },
+    body: { timeZone: timeZone(), initialTarget, habit: { ...habitInput, startDate: input.startDate || todayStr() } },
   })
   return habit
+}
+
+export async function appendHabitTarget(habitId, target) {
+  return api(`/habits/${encodeURIComponent(habitId)}/targets`, {
+    method: 'POST', body: { target, timeZone: timeZone() },
+  })
 }
 
 export async function updateHabit(habitId, changes) {

@@ -9,6 +9,7 @@ const { randomUUID } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 const Database = require('better-sqlite3')
 const { syncStore } = require('../server/sync-store.cjs')
+const targetHistory = require('./fixtures/historical-targets.cjs')
 const { describeBrowserOutput, describeCommand, linuxEdgeSnapshot } = require('./fixtures/edge-startup-diagnostics.cjs')
 const { EdgeStartupTimeout, waitForEdgePage } = require('./fixtures/edge-readiness.cjs')
 
@@ -545,6 +546,53 @@ async function main() {
     await click('Confirm replacement')
     await appear('Tracker replaced.')
     assert.equal(await evaluate("(async () => (await fetch('/api/backup/recovery')).status)()"), 200)
+    await evaluateFn(encoded => {
+      window.backupForTest = new Blob([Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0))])
+    }, targetHistory.archive().toString('base64'))
+    await chooseBackup()
+    await appear('Backup preview')
+    await click('Merge backup')
+    await appear('Backup applied.')
+    await click('Dashboard', 'a')
+    await click('View performance for Strength training', 'a')
+    await appear('Recent Completions')
+    const historyRows = () => evaluate("[...document.querySelectorAll('section[aria-label=\"Recent Completions\"] li')].map(row => row.textContent)")
+    const historicalRows = [
+      '2025-12-27 · 150 push-ups',
+      '2025-12-25 · 100 push-ups',
+      '2025-12-20 · Target unrecorded',
+      '2025-12-18 · 100 push-ups',
+      '2025-12-16 · 100 push-ups',
+      '2025-12-15 · Target unrecorded',
+    ]
+    assert.deepEqual(await historyRows(), historicalRows)
+    await click('Add target version')
+    const evolutionForm = 'section[aria-label="Habit Evolution"] form'
+    await fill(evolutionForm + ' input[maxlength="120"]', 'Timed strength training')
+    await fill(evolutionForm + ' input[inputmode="decimal"]', '2.5')
+    await fill(evolutionForm + ' input[maxlength="40"]', 'minutes')
+    await click('Save target')
+    await appear('Timed strength training · 2.5 minutes')
+    await click('Dashboard', 'a')
+    await click('Edit Timed strength training')
+    await fill('input[placeholder*="Meditation"]', 'Renamed strength work')
+    await click('Save changes')
+    await click('Mark Renamed strength work as done')
+    await waitFor(() => evaluate("!!document.querySelector('[aria-label=\"Mark Renamed strength work as not done\"]')"), 'new measured completion')
+    await click('View performance for Renamed strength work', 'a')
+    await waitFor(async () => (await historyRows())[0]?.endsWith(' · 2.5 minutes'), 'new recorded target in Recent Completions')
+    assert.deepEqual((await historyRows()).slice(1), historicalRows)
+    await evaluate('window.beforeHistoryReload = true')
+    await call('Page.reload')
+    await waitFor(() => evaluate('!window.beforeHistoryReload'), 'new Analytics document')
+    const persisted = await waitFor(async () => {
+      const rows = await historyRows()
+      return rows.length === 7 ? rows : null
+    }, 'seven persisted Recent Completions')
+    assert.match(persisted[0], /^\d{4}-\d{2}-\d{2} · 2\.5 minutes$/)
+    assert.deepEqual(persisted.slice(1), historicalRows)
+    console.log('Historical completion values, units, rename and unrecorded fallback passed')
+    await click('Settings', 'a')
     await appear('Pair an Android phone to synchronize tracker data.')
     const account = await evaluate("(async () => (await (await fetch('/api/auth/session')).json()).user.id)()")
     const device = randomUUID()

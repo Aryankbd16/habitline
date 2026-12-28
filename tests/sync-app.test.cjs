@@ -7,12 +7,13 @@ const { mkdtempSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const Database = require('better-sqlite3')
-const { pack } = require('../server/portable-archive.cjs')
+const { pack, unpack } = require('../server/portable-archive.cjs')
 const { portableBackup, MIME } = require('../server/portable-backup.cjs')
 const { syncStore } = require('../server/sync-store.cjs')
 const { syncReconciliation } = require('../server/sync-reconciliation.cjs')
 const { syncDomain } = require('../server/sync-domain.cjs')
 const fixture = require('../shared/fixtures/stage-f1-portable-v1.json')
+const history = require('./fixtures/historical-targets.cjs')
 
 test('the laptop app journals its actual tracker requests and backup merges and queues a sync from Settings', { timeout: 30000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'habitline-f3-app-'))
@@ -76,25 +77,75 @@ test('the laptop app journals its actual tracker requests and backup merges and 
 
   const archive = pack(fixture.source,fixture.records)
   const backupHeaders = { 'Content-Type': MIME }
-  async function merge() {
-    const preview = await request('/backup/preview','POST',archive,backupHeaders)
+  async function merge(bytes = archive) {
+    const preview = await request('/backup/preview','POST',bytes,backupHeaders)
     assert.equal(preview.status,200)
     const { token,canMerge } = await preview.json()
     assert.equal(canMerge,true)
-    return request('/backup/apply?mode=merge','POST',archive,{ ...backupHeaders,'X-Habitline-Backup-Preview': token })
+    return request('/backup/apply?mode=merge','POST',bytes,{ ...backupHeaders,'X-Habitline-Backup-Preview': token })
   }
   assert.equal((await merge()).status,200)
   const count = () => db.prepare('SELECT count(*) AS n FROM sync_stream WHERE account=?').get(account).n
   const beforeReplay = count()
   assert.equal((await merge()).status,200)
   assert.equal(count(),beforeReplay)
+  assert.equal((await merge(history.archive())).status,200)
+  const historicalHabit = '/habits/' + history.habitId
+  const targets = historicalHabit + '/targets'
+  const getHabit = async () => (await (await request('/habits')).json()).habits.find(row => row.id === history.habitId)
+  const getCompletions = async () => (await (await request('/completions')).json()).completions.filter(row => row.habitId === history.habitId)
+  const older = await getCompletions()
+  assert.deepEqual(older.map(row => [row.date, row.targetVersion]), history.dates)
+  assert.ok(!Object.hasOwn(older[0], 'targetVersion'))
+  assert.deepEqual((await getHabit()).evolution, history.versions)
+  const addTarget = (changes) => request(targets,'POST',{ timeZone: 'UTC', target: {
+    from: date, expectedVersion: history.versions[1].id, name: 'Timed strength training', quantity: '2.5', unit: 'minutes', ...changes,
+  } })
+  assert.equal((await addTarget({ expectedVersion: history.versions[0].id })).status,409)
+  assert.equal((await addTarget({ from: '2025-12-27' })).status,400)
+  const append = await addTarget()
+  assert.equal(append.status,201)
+  const newTarget = (await append.json()).habit.evolution.at(-1)
+  assert.equal((await request(historicalHabit,'PATCH',{ changes: { name: 'Renamed strength work' },timeZone: 'UTC' })).status,200)
+  assert.deepEqual((await getHabit()).evolution, [...history.versions, newTarget])
+  assert.deepEqual((await getHabit()).frequency, { type: 'weekly_count', target: 4 })
+  const mark = () => request('/completions','PUT',{ habitId: history.habitId,date,completed: true,timeZone: 'UTC' })
+  const marked = await mark()
+  assert.equal(marked.status,200)
+  const completion = (await marked.json()).completion
+  assert.equal(completion.targetVersion, newTarget.id)
+  assert.deepEqual((await (await mark()).json()).completion, completion)
+  assert.deepEqual(await getCompletions(), [...older, completion])
+  const exported = unpack(Buffer.from(await (await request('/backup/export')).arrayBuffer())).records
+  assert.deepEqual(exported.find(row => row.data.id === history.habitId).data.evolution, [...history.versions, newTarget])
+  assert.equal(exported.find(row => row.type === 'completion' && row.data.id === completion.id).data.targetVersion, newTarget.id)
+
+  const initial = await request('/habits','POST',{ timeZone: 'UTC', habit: { name: 'Read', startDate: '2025-12-15' }, initialTarget: { quantity: '25', unit: 'pages' } })
+  assert.equal(initial.status,201)
+  const reading = (await initial.json()).habit
+  assert.equal(reading.evolution[0].quantity, '25')
+  const read = await request('/completions','PUT',{ habitId: reading.id,date,completed: true,timeZone: 'UTC' })
+  assert.equal((await read.json()).completion.targetVersion, reading.evolution[0].id)
+  const rewrite = await request('/habits/' + reading.id + '/targets','POST',{ timeZone: 'UTC', target: {
+    from: date, expectedVersion: reading.evolution[0].id, name: 'Read', quantity: '50', unit: 'pages',
+  } })
+  assert.equal(rewrite.status,400)
+  assert.match((await rewrite.json()).error,/after the last completion/)
   assert.equal((await request('/backup/apply?mode=replace','POST',archive,backupHeaders)).status,409)
   assert.equal((await request('/data','DELETE')).status,409)
-  const operations = store.pull(identity,{ ...frame,cursor: replica.cursor }).operations.map(row => row.operation)
+  const operations = []
+  let page = { cursor: replica.cursor, more: true }
+  while (page.more) {
+    page = store.pull(identity,{ ...frame,cursor: page.cursor })
+    operations.push(...page.operations.map(row => row.operation))
+  }
   assert.ok(operations.some(op => op.entity === 'habit' && op.kind === 'update' && op.record.data.name === 'Desktop edit'))
   assert.ok(operations.some(op => op.entity === 'completion' && op.kind === 'delete' &&
     op.ledger.map(row => row.data.kind).join(',') === 'award,reverse'))
   assert.ok(operations.some(op => op.entity === 'goal'))
+  assert.ok(operations.some(op => op.entity === 'habit' && op.id === history.habitId && op.kind === 'update' &&
+    op.record.data.evolution.at(-1).id === newTarget.id))
+  assert.ok(operations.some(op => op.entity === 'completion' && op.id === completion.id && op.record.data.targetVersion === newTarget.id))
   assert.deepEqual(db.pragma('foreign_key_check'),[])
   assert.equal(db.pragma('quick_check',{ simple: true }),'ok')
 })
