@@ -1,0 +1,65 @@
+{
+  "production": {
+    "package": "com.habitline",
+    "name": "Habitline",
+    "variant": "release",
+    "key": "habitline-release",
+    "sha256": "e671183a7d51bd5a7b28e3143d83342720381f4ee7bfd78aea07e471289c3676",
+    "created": "2026-12-02",
+    "environment": "android-release",
+    "status": "pending-verification",
+    "migration": "Permanent line begins at code 8. Legacy debug installations require a separate migration.",
+    "lastDistribution": {
+      "package": "com.habitline",
+      "versionName": "1.7-reminders",
+      "versionCode": 9,
+      "run": "50308549556",
+      "artifact": "habitline-production-1.7-reminders-code9-50308549556-1",
+      "apkSHA256": "93301f99d1198233bb275b9c5259d45dceee25da695e552909618fc919ab8a0d"
+    },
+    "signedUpgradeBaseline": {
+      "package": "com.habitline",
+      "versionName": "1.8-evolution",
+      "versionCode": 10,
+      "commit": "8bf047b3d0b23c699d6619b44fc89aed9fbb038a",
+      "run": "52102215255",
+      "attempt": 1,
+      "artifactId": "17973458386",
+      "artifact": "habitline-upgrade-candidate-1.8-evolution-code10-52102215255-1",
+      "apkSHA256": "144f9e23816bb8595a41a73384016f43207b14c23fd3be6dc8ab3206cc59e8f6"
+    },
+    "storeVerified": false,
+    "restoredBackups": [],
+    "verifiedRuns": []
+  },
+  "legacyPreview": {
+    "package": "com.habitline.preview",
+    "name": "Habitline Preview",
+    "variant": "preview",
+    "key": "retired-debug-49759824055",
+    "sha256": "60f7baa736b5b9bd63b7cfe5930d767ee4a391177b1686376839c864e40ce451",
+    "created": null,
+    "environment": null,
+    "status": "retired",
+    "migration": "No recoverable signer. Retain existing app and migrate by verified portable export.",
+    "lastDistribution": null,
+    "storeVerified": false,
+    "restoredBackups": [],
+    "verifiedRuns": []
+  },
+  "preview2": {
+    "package": "com.habitline.preview2",
+    "name": "Habitline Preview 2",
+    "variant": "preview2",
+    "key": "habitline-preview2",
+    "sha256": null,
+    "created": null,
+    "environment": "android-preview2",
+    "status": "pending-key",
+    "migration": "New isolated installation. Verify imported data before fresh pairing.",
+    "lastDistribution": null,
+    "storeVerified": false,
+    "restoredBackups": [],
+    "verifiedRuns": []
+  }
+}

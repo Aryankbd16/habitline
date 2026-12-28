@@ -1,0 +1,29 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/individual_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_focus_background"
+    android:orientation="vertical"
+    android:padding="6dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="22dp"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/focus_name" android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end"
+            android:maxLines="1" android:text="@string/widget_select_habit"
+            android:textColor="@color/app_text" android:textSize="14sp" android:textStyle="bold" />
+        <ImageView android:id="@+id/individual_settings" android:layout_width="32dp"
+            android:layout_height="match_parent" android:padding="3dp" android:scaleType="centerInside"
+            android:contentDescription="@string/widget_config_title" android:src="@drawable/ic_widget_settings" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/focus_details" android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end"
+            android:maxLines="1" android:textColor="@color/app_text" android:textSize="12sp" android:textStyle="bold" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/individual_calendar" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical" />
+    <TextView android:id="@+id/individual_status" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+        android:textColor="@color/app_text" android:textSize="11sp" />
+</LinearLayout>

@@ -1,0 +1,10 @@
+<resources>
+    <string name="quantity_optional">Target quantity (optional)</string>
+    <string name="unit_optional">Unit, e.g. reps, km, pages</string>
+    <string name="upgrade_habit">Upgrade Habit</string>
+    <string name="habit_evolution">Habit Evolution</string>
+    <string name="record_initial_target">Record initial target</string>
+    <string name="widget_habit_label">Individual habit</string>
+    <string name="widget_goal_label">Active goal</string>
+    <string name="widget_challenge_label">Active challenge</string>
+</resources>

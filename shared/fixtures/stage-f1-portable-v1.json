@@ -1,0 +1,196 @@
+{
+  "source": {
+    "platform": "android",
+    "app": "com.habitline",
+    "schema": "room-1",
+    "installation": "10000000-0000-4000-8000-000000000101",
+    "profile": "10000000-0000-4000-8000-000000000102",
+    "xpStep": 100
+  },
+  "exportedAt": "2026-01-06T00:00:00Z",
+  "wireSha256": "0244beb7a889ea0984aadccfc9ada37996d293e1a366dfc715f64dc4b9627872",
+  "records": [
+    {
+      "type": "habit",
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "Read café",
+        "description": "Original record",
+        "category": "Language",
+        "icon": null,
+        "priority": "medium",
+        "difficulty": "steady",
+        "habitType": "binary",
+        "createdAt": "2026-01-01T10:00:00Z",
+        "updatedAt": null,
+        "reward": 9,
+        "reminderTime": "08:15",
+        "reminderDays": 42,
+        "revisions": [
+          {
+            "id": "10000000-0000-4000-8000-000000000011",
+            "from": null,
+            "start": "2026-01-01",
+            "days": 127,
+            "frequency": "weekly",
+            "points": 1.25,
+            "archived": false
+          },
+          {
+            "id": "10000000-0000-4000-8000-000000000012",
+            "from": "2026-01-03",
+            "start": "2026-01-01",
+            "days": 42,
+            "frequency": "weekly",
+            "points": 5.5,
+            "archived": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "habit",
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "name": "Walk",
+        "description": "Original record",
+        "category": "Language",
+        "icon": "⭐",
+        "priority": "medium",
+        "difficulty": null,
+        "habitType": null,
+        "createdAt": "2026-01-01T10:00:00Z",
+        "updatedAt": null,
+        "reward": 9,
+        "reminderTime": null,
+        "reminderDays": null,
+        "revisions": [
+          {
+            "id": "10000000-0000-4000-8000-000000000013",
+            "from": "2026-01-01",
+            "start": "2026-01-01",
+            "days": 127,
+            "frequency": "weekly",
+            "points": 2,
+            "archived": false
+          }
+        ]
+      }
+    },
+    {
+      "type": "completion",
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000021",
+        "habit": "10000000-0000-4000-8000-000000000001",
+        "day": "2026-01-02",
+        "at": null,
+        "points": 1.25,
+        "xp": null
+      }
+    },
+    {
+      "type": "completion",
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000022",
+        "habit": "10000000-0000-4000-8000-000000000002",
+        "day": "2026-01-04",
+        "at": "2026-01-04T12:00:00.123456789Z",
+        "points": 2.5,
+        "xp": 9
+      }
+    },
+    {
+      "type": "link",
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000031",
+        "first": "10000000-0000-4000-8000-000000000001",
+        "second": "10000000-0000-4000-8000-000000000002",
+        "kind": "Related",
+        "createdAt": null
+      }
+    },
+    {
+      "type": "goal",
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000041",
+        "title": "Read once",
+        "description": "",
+        "target": 1,
+        "start": "2026-01-01",
+        "archivedOn": null,
+        "end": "2026-01-05",
+        "habits": [
+          "10000000-0000-4000-8000-000000000001"
+        ],
+        "createdAt": null
+      }
+    },
+    {
+      "type": "challenge",
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000051",
+        "title": "Walk once",
+        "description": "",
+        "target": 1,
+        "start": "2026-01-01",
+        "archivedOn": null,
+        "end": "2026-01-05",
+        "habits": [
+          "10000000-0000-4000-8000-000000000002"
+        ],
+        "mode": "count"
+      }
+    },
+    {
+      "type": "xp",
+      "data": {
+        "completion": "10000000-0000-4000-8000-000000000023",
+        "habit": "10000000-0000-4000-8000-000000000001",
+        "day": "2026-01-01",
+        "kind": "award",
+        "amount": 7,
+        "at": "2026-01-01T13:00:00Z"
+      }
+    },
+    {
+      "type": "xp",
+      "data": {
+        "completion": "10000000-0000-4000-8000-000000000023",
+        "habit": "10000000-0000-4000-8000-000000000001",
+        "day": "2026-01-01",
+        "kind": "reverse",
+        "amount": -7,
+        "at": "2026-01-01T14:00:00Z"
+      }
+    },
+    {
+      "type": "xp",
+      "data": {
+        "completion": "10000000-0000-4000-8000-000000000022",
+        "habit": "10000000-0000-4000-8000-000000000002",
+        "day": "2026-01-04",
+        "kind": "award",
+        "amount": 9,
+        "at": "2026-01-04T12:00:00.123456789Z"
+      }
+    },
+    {
+      "type": "milestone",
+      "data": {
+        "kind": "goal-target",
+        "subject": "10000000-0000-4000-8000-000000000041",
+        "title": "Read once",
+        "description": "Earned claim",
+        "day": "2026-01-02"
+      }
+    },
+    {
+      "type": "delete",
+      "data": {
+        "entity": "completion",
+        "id": "10000000-0000-4000-8000-000000000023",
+        "at": "2026-01-01T14:00:00Z"
+      }
+    }
+  ]
+}

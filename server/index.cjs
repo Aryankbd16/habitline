@@ -61,7 +61,6 @@ db.transaction(() => {
 })()
 
 const app = express()
-app.use(express.json({ limit: '2mb' }))
 
 const id = randomUUID
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -94,7 +93,11 @@ function beginSession(req, res, userId) {
   res.cookie(cookie, token, { ...cookieOptions, maxAge: sessionAge })
 }
 
+const { localAuthority, loopback } = require('./pairing-network.cjs')
 app.use('/api', (req, res, next) => {
+  if (!loopback(req.socket.remoteAddress) || !localAuthority(req.headers.host)) {
+    return res.status(403).json({ error: 'Open Habitline on this laptop.' })
+  }
   res.set('Cache-Control', 'no-store')
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('X-Habitline-Request') !== '1') {
     return res.status(403).json({ error: 'Request could not be verified.' })
@@ -112,7 +115,8 @@ const personalizationOut = (value) => {
     areasOfFocus: Array.isArray(data.areasOfFocus) ? [...new Set(data.areasOfFocus.filter((area) => str(area, 80)))].slice(0, 30) : [],
   }
 }
-const habitOut = (row) => row && ({ id: row.id, userId: row.user_id, name: row.name, description: row.description, category: row.category, icon: row.icon, type: row.type, frequency: json(row.frequency, { type: 'daily' }), startDate: row.start_date, points: row.points, priority: row.priority, reminderTime: row.reminder_time, isArchived: Boolean(row.is_archived), createdAt: row.created_at, scheduleHistory: json(row.schedule_history, []), xpValue: row.xp_value ?? 10 })
+let readPortableHabit
+const habitOut = (row) => row && ({ id: row.id, userId: row.user_id, name: row.name, description: row.description, category: row.category, icon: row.icon, type: row.type, frequency: json(row.frequency, { type: 'daily' }), startDate: row.start_date, points: row.points, priority: row.priority, reminderTime: row.reminder_time, isArchived: Boolean(row.is_archived), createdAt: row.created_at, firstEffectiveOn: json(readPortableHabit?.get(row.user_id, row.id)?.value, {})?.firstEffectiveOn ?? null, scheduleHistory: json(row.schedule_history, []), xpValue: row.xp_value ?? 10 })
 const completionOut = (row) => row && ({ id: row.id, userId: row.user_id, habitId: row.habit_id, date: row.date, completedAt: row.completed_at, pointsEarned: row.points_earned })
 const relationshipOut = (row) => row && ({ id: row.id, userId: row.user_id, habitId: row.habit_id, relatedHabitId: row.related_habit_id, relationshipType: row.relationship_type, createdAt: row.created_at })
 const requireUser = (req, res, next) => {
@@ -123,6 +127,9 @@ const requireUser = (req, res, next) => {
   req.userId = session.user_id
   next()
 }
+let sync
+const trackerRoutes = require('./sync-capture.cjs').trackedRoutes(app, db, () => sync, () => backup)
+app.use(express.json({ limit: '2mb' }))
 const getUser = (userId) => userOut(db.prepare('SELECT * FROM users WHERE id = ?').get(userId))
 app.get('/api/health', (_req, res) => res.json({ ok: true }))
 app.post('/api/auth/signup', async (req, res) => {
@@ -177,14 +184,27 @@ app.put('/api/profile/personalization', requireUser, (req, res) => {
   db.prepare('UPDATE users SET onboarding = ? WHERE id = ?').run(JSON.stringify(personalization), req.userId)
   res.json({ personalization, user: userOut(db.prepare('SELECT * FROM users WHERE id = ?').get(req.userId)) })
 })
-const progress = require('./progress.cjs')({ app, db, requireUser, invalid, validDate, localToday, id, habitOut })
-const phase4 = { app, db, requireUser, invalid, validDate, localToday, id, habitOut }
+const progress = require('./progress.cjs')({ app: trackerRoutes, db, requireUser, invalid, validDate, localToday, id, habitOut })
+const phase4 = { app: trackerRoutes, db, requireUser, invalid, validDate, localToday, id, habitOut }
 const { game, challenges } = db.transaction(() => {
   const game = require('./game.cjs')(phase4)
   const social = require('./social.cjs')({ ...phase4, game })
   const challenges = require('./challenges.cjs')({ ...phase4, game, social })
   return { game, challenges }
 })()
+
+require('./portable-migration.cjs').migratePortableBackup(db)
+readPortableHabit = db.prepare("SELECT value FROM portable_metadata WHERE user_id=? AND type='habit' AND record_id=?")
+const backup = require('./portable-backup.cjs').installPortableBackup(trackerRoutes, db, requireUser, Number(process.env.HABITLINE_XP_LEVEL_STEP ?? 100))
+require('./pairing-store.cjs').pairingStore(db)
+sync = require('./sync-store.cjs').syncStore(db, { apply: require('./sync-domain.cjs').syncDomain(db, backup) })
+const review = require('./sync-reconciliation.cjs').syncReconciliation(db, sync, backup)
+const pairing = require('./pairing.cjs').installPairing(app, db, dataDir, requireUser, { ...sync, ...review })
+app.get('/api/sync', requireUser, (req, res) => res.json({ devices: sync.overview(req.userId) }))
+app.post('/api/sync/:device', requireUser, (req, res) => {
+  sync.request({ account: req.userId, device: req.params.device })
+  res.status(202).json({ devices: sync.overview(req.userId) })
+})
 
 app.get('/api/habits', requireUser, (req, res) => res.json({ habits: db.prepare('SELECT * FROM habits WHERE user_id = ? ORDER BY created_at').all(req.userId).map(habitOut) }))
 const habitDefaults = { xpValue: 10, description: '', category: 'General', icon: '⭐', frequency: { type: 'daily' }, priority: 'medium', reminderTime: null, isArchived: false, points: 0 }
@@ -195,13 +215,24 @@ function validateHabit(habit) {
   if (!Number.isInteger(habit.xpValue) || habit.xpValue < 0 || habit.xpValue > 100) throw invalid('Choose a whole-number XP reward from 0 to 100.')
   if (!validDate(habit.startDate)) throw invalid('Choose a valid start date.')
   if (!['low', 'medium', 'high'].includes(habit.priority) || typeof habit.isArchived !== 'boolean') throw invalid('Choose a valid priority and habit status.')
-  if (habit.reminderTime !== null && (typeof habit.reminderTime !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(habit.reminderTime))) throw invalid('Choose a valid reminder time.')
+  if (habit.reminderTime !== null && !require('./portable-archive.cjs').validReminderTimes(habit.reminderTime)) throw invalid('Choose up to ten distinct reminder times.')
   const freq = habit.frequency
-  if (!object(freq) || (freq.type !== 'daily' && (freq.type !== 'weekly' || !Array.isArray(freq.days) ||
-    !freq.days.length || !freq.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)))) throw invalid('Choose daily or select at least one weekday.')
+  const limit = freq?.type === 'weekly_count' ? 7 : freq?.type === 'monthly_count' ? 31 : null
+  let frequency
+  if (limit !== null) {
+    if (!Number.isInteger(freq.target) || freq.target < 1 || freq.target > limit) throw invalid(`Enter a target from 1 to ${limit}.`)
+    frequency = { type: freq.type, target: freq.target }
+  } else if (freq?.type === 'daily') {
+    frequency = { type: 'daily' }
+  } else if (freq?.type === 'weekly' && Array.isArray(freq.days) && freq.days.length &&
+      freq.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)) {
+    frequency = { type: 'weekly', days: [...new Set(freq.days)].sort() }
+  } else {
+    throw invalid('Choose daily or select at least one weekday.')
+  }
   return {
     ...habit, name: habit.name.trim(), category: habit.category.trim(), description: habit.description.trim(),
-    frequency: freq.type === 'daily' ? { type: 'daily' } : { type: 'weekly', days: [...new Set(freq.days)].sort() },
+    frequency,
   }
 }
 
@@ -214,14 +245,14 @@ function saveNewHabit(habitId, userId, habit, history = []) {
     Number(habit.isArchived), new Date().toISOString(), JSON.stringify(history), habit.xpValue)
 }
 
-app.post('/api/habits', requireUser, (req, res) => {
+trackerRoutes.post('/api/habits', requireUser, (req, res) => {
   if (!object(req.body?.habit)) throw invalid('Habit details are required.')
   const habit = validateHabit({ ...habitDefaults, startDate: localToday(req.body.timeZone), ...req.body.habit, isArchived: false })
   const habitId = id()
   saveNewHabit(habitId, req.userId, habit)
   res.status(201).json({ habit: habitOut(findHabit.get(habitId)) })
 })
-app.patch('/api/habits/:habitId', requireUser, (req, res) => {
+trackerRoutes.patch('/api/habits/:habitId', requireUser, (req, res) => {
   const row = findOwnedHabit.get(req.params.habitId, req.userId)
   if (!row) return res.status(404).json({ error: 'Habit not found.' })
   if (!object(req.body?.changes)) throw invalid('Habit changes are required.')
@@ -233,8 +264,10 @@ app.patch('/api/habits/:habitId', requireUser, (req, res) => {
   if (merged.isArchived !== current.isArchived || merged.startDate !== current.startDate || merged.points !== current.points ||
       JSON.stringify(merged.frequency) !== JSON.stringify(current.frequency)) {
     const lastChange = history.at(-1)?.until
-    if (lastChange && date < lastChange) throw invalid('The change date is earlier than the last schedule change.')
-    if (lastChange !== date) {
+    if ((lastChange && date < lastChange) || (current.firstEffectiveOn && date < current.firstEffectiveOn)) {
+      throw invalid('The change date is earlier than the last schedule change.')
+    }
+    if (lastChange !== date && (lastChange || current.firstEffectiveOn !== date)) {
       history.push({ until: date, startDate: current.startDate, frequency: current.frequency, isArchived: current.isArchived, points: current.points })
     }
   }
@@ -242,13 +275,13 @@ app.patch('/api/habits/:habitId', requireUser, (req, res) => {
     .run(merged.name, merged.description, merged.category, merged.icon, JSON.stringify(merged.frequency), merged.startDate, merged.points, merged.priority, merged.reminderTime, Number(merged.isArchived), JSON.stringify(history), merged.xpValue, row.id, req.userId)
   res.json({ habit: habitOut(findHabit.get(row.id)) })
 })
-app.delete('/api/habits/:habitId', requireUser, (req, res) => {
+trackerRoutes.delete('/api/habits/:habitId', requireUser, (req, res) => {
   db.transaction(() => { game.remove(req.userId, req.params.habitId); db.prepare('DELETE FROM completions WHERE habit_id = ? AND user_id = ?').run(req.params.habitId, req.userId); db.prepare('DELETE FROM habit_relationships WHERE user_id = ? AND (habit_id = ? OR related_habit_id = ?)').run(req.userId, req.params.habitId, req.params.habitId); db.prepare('DELETE FROM habits WHERE id = ? AND user_id = ?').run(req.params.habitId, req.userId) })()
   res.status(204).end()
 })
 app.get('/api/completions', requireUser, (req, res) => res.json({ completions: db.prepare('SELECT * FROM completions WHERE user_id = ? ORDER BY date').all(req.userId).map(completionOut) }))
 const insertCompletion = db.prepare('INSERT INTO completions (id, user_id, habit_id, date, completed_at, points_earned) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(habit_id, date) DO NOTHING')
-app.put('/api/completions', requireUser, (req, res) => {
+trackerRoutes.put('/api/completions', requireUser, (req, res) => {
   const { habitId, date, completed } = req.body || {}
   if (!str(habitId, 120) || date !== localToday(req.body?.timeZone) || typeof completed !== 'boolean') throw invalid("Specify a habit, today's date and completion status.")
   const row = findOwnedHabit.get(habitId, req.userId)
@@ -264,13 +297,17 @@ app.put('/api/completions', requireUser, (req, res) => {
     const habit = habitOut(row)
     const schedule = habit.scheduleHistory.find((item) => date < item.until) || habit
     const { frequency } = schedule
-    if (schedule.isArchived || date < schedule.startDate || (frequency.type === 'weekly' && frequency.days?.length && !frequency.days.includes(new Date(date).getUTCDay()))) {
+    if ((habit.firstEffectiveOn && date < habit.firstEffectiveOn) || schedule.isArchived || date < schedule.startDate || (frequency.type === 'weekly' && frequency.days?.length && !frequency.days.includes(new Date(date).getUTCDay()))) {
       throw invalid('This habit is not scheduled for that day.')
     }
     db.transaction(() => {
       const completionId = id()
       const result = insertCompletion.run(completionId, req.userId, habitId, date, new Date().toISOString(), schedule.points ?? habit.points)
       if (result.changes) {
+        const versions = JSON.parse(readPortableHabit.get(req.userId, habitId)?.value ?? '{}').evolution
+        const target = versions?.filter(version => version.from <= date).at(-1)
+        if (target) db.prepare('INSERT INTO portable_metadata (user_id,type,record_id,value) VALUES (?,?,?,?)')
+          .run(req.userId, 'completion-target', completionId, JSON.stringify(target.id))
         const last = db.prepare('SELECT COALESCE(MAX(rowid),0) AS rowid FROM milestones').get().rowid
         progress.syncHabit(req.userId, row, date)
         game.mark(req.userId, row, completionId, date)
@@ -283,7 +320,7 @@ app.put('/api/completions', requireUser, (req, res) => {
   res.json({ completed, completion, awards })
 })
 app.get('/api/habit-relationships', requireUser, (req, res) => res.json({ relationships: db.prepare('SELECT * FROM habit_relationships WHERE user_id = ? ORDER BY created_at').all(req.userId).map(relationshipOut) }))
-app.post('/api/habit-relationships', requireUser, (req, res) => {
+trackerRoutes.post('/api/habit-relationships', requireUser, (req, res) => {
   const { habitId, relatedHabitId } = req.body || {}
   const relationshipType = ['Related', 'Supports', 'Paired'].includes(req.body?.relationshipType) ? req.body.relationshipType : 'Related'
   if (!str(habitId, 120) || !str(relatedHabitId, 120) || !habitId || !relatedHabitId || habitId === relatedHabitId) return res.status(400).json({ error: 'Choose two different habits.' })
@@ -296,16 +333,16 @@ app.post('/api/habit-relationships', requireUser, (req, res) => {
   db.prepare('INSERT INTO habit_relationships VALUES (?, ?, ?, ?, ?, ?)').run(relationship.id, relationship.userId, relationship.habitId, relationship.relatedHabitId, relationship.relationshipType, relationship.createdAt)
   res.status(201).json({ relationship })
 })
-app.delete('/api/habit-relationships/:relationshipId', requireUser, (req, res) => {
+trackerRoutes.delete('/api/habit-relationships/:relationshipId', requireUser, (req, res) => {
   const result = db.prepare('DELETE FROM habit_relationships WHERE id = ? AND user_id = ?').run(req.params.relationshipId, req.userId)
   if (!result.changes) return res.status(404).json({ error: 'Relationship not found.' })
   res.status(204).end()
 })
-app.post('/api/data/import', requireUser, (req, res) => {
+trackerRoutes.post('/api/data/import', requireUser, (req, res) => {
   const { habits = [], completions = [], relationships = [] } = req.body || {}
   if (![habits, completions, relationships].every(Array.isArray)) throw invalid('Invalid backup records.')
   const habitIds = new Map()
-  const timestamps = (value) => str(value, 40) && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : new Date().toISOString()
+  const timestamps = (value) => str(value, 40) && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null
   let habitsImported = 0
   let completionsImported = 0
   const insertRelationship = db.prepare('INSERT INTO habit_relationships VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, habit_id, related_habit_id) DO NOTHING')
@@ -334,7 +371,11 @@ app.post('/api/data/import', requireUser, (req, res) => {
       if (!habitId || !validDate(completion.date)) throw invalid('Invalid completion in backup.')
       const points = completion.pointsEarned ?? findHabit.get(habitId).points
       if (!Number.isFinite(points) || points < 0 || points > 1000000) throw invalid('Invalid completion points in backup.')
-      completionsImported += insertCompletion.run(id(), req.userId, habitId, completion.date, timestamps(completion.completedAt), points).changes
+      const completionId = id()
+      if (insertCompletion.run(completionId, req.userId, habitId, completion.date, timestamps(completion.completedAt), points).changes) {
+        backup.recordImportedCompletion(req.userId, completionId)
+        completionsImported++
+      }
     }
     for (const relationship of relationships) {
       const first = habitIds.get(relationship?.habitId)
@@ -343,13 +384,10 @@ app.post('/api/data/import', requireUser, (req, res) => {
       const [a, b] = [first, second].sort()
       insertRelationship.run(id(), req.userId, a, b, relationship.relationshipType, timestamps(relationship.createdAt))
     }
-    const today = localToday(req.body?.timeZone)
-    progress.syncMilestones(req.userId, today)
-    challenges.sync(req.userId, today)
   })()
   res.json({ habitsImported, completionsImported })
 })
-app.delete('/api/data', requireUser, (req, res) => { db.transaction(() => { game.remove(req.userId); db.prepare('DELETE FROM social_posts WHERE user_id=?').run(req.userId); db.prepare("DELETE FROM challenges WHERE owner_id=? AND scope='personal'").run(req.userId); db.prepare('DELETE FROM goals WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM milestones WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM completions WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM habit_relationships WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM habits WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM settings WHERE user_id = ?').run(req.userId) })(); res.status(204).end() })
+trackerRoutes.delete('/api/data', requireUser, (req, res) => { db.transaction(() => { game.remove(req.userId); db.prepare('DELETE FROM social_posts WHERE user_id=?').run(req.userId); db.prepare("DELETE FROM challenges WHERE owner_id=? AND scope='personal'").run(req.userId); db.prepare('DELETE FROM goals WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM milestones WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM completions WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM habit_relationships WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM habits WHERE user_id = ?').run(req.userId); db.prepare('DELETE FROM settings WHERE user_id = ?').run(req.userId) })(); res.status(204).end() })
 
 app.use((error, _req, res, _next) => {
   const status = error.status || 500
@@ -358,4 +396,9 @@ app.use((error, _req, res, _next) => {
 })
 
 const port = Number(process.env.PORT || 3001)
-const server = app.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Habitline SQLite API running on http://localhost:${server.address().port}\nDatabase: ${databasePath}`))
+const server = app.listen(port, '127.0.0.1', () => console.log(`Habitline SQLite API running on http://localhost:${server.address().port}\nDatabase: ${databasePath}`))
+server.once('close', () => pairing.close())
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+  pairing.close()
+  server.close(() => { db.close(); process.exitCode = 0 })
+})

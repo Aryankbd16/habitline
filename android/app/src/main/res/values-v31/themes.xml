@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Habitline" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/app_primary</item>
+        <item name="colorOnPrimary">@color/app_on_primary</item>
+        <item name="colorPrimaryDark">@color/app_background</item>
+        <item name="colorSecondary">@color/app_primary</item>
+        <item name="colorOnSecondary">@color/app_on_primary</item>
+        <item name="colorSurface">@color/app_surface</item>
+        <item name="colorOnSurface">@color/app_text</item>
+        <item name="colorError">@color/app_error</item>
+        <item name="android:colorBackground">@color/app_background</item>
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:navigationBarColor">@color/app_surface</item>
+        <item name="android:statusBarColor">@color/app_background</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
+        <item name="android:textColorPrimary">@color/app_text</item>
+        <item name="android:textColorSecondary">@color/app_muted</item>
+        <item name="shapeAppearanceSmallComponent">@style/Habitline.Shape.Small</item>
+        <item name="shapeAppearanceMediumComponent">@style/Habitline.Shape.Medium</item>
+        <item name="shapeAppearanceLargeComponent">@style/Habitline.Shape.Large</item>
+        <item name="materialCardViewStyle">@style/Habitline.Card</item>
+        <item name="materialAlertDialogTheme">@style/Habitline.Dialog</item>
+
+        <!-- Android 12+ Branded Splash Screen -->
+        <item name="android:windowSplashScreenBackground">@color/app_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/brand_bg_start</item>
+    </style>
+</resources>

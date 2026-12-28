@@ -4,66 +4,71 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
 import android.widget.ArrayAdapter
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.lifecycleScope
 import com.habitline.R
 import com.habitline.data.HabitRepository
 import com.habitline.databinding.ActivityWidgetConfigBinding
+import com.habitline.nativework.NativeWork
 import com.habitline.widget.HabitWidgetProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
-/**
- * Shown automatically by the Android launcher when the user drags the
- * Habitline widget onto their home screen (per the manifest's
- * APPWIDGET_CONFIGURE intent-filter). Lets them choose which of their local
- * habits this particular widget instance should track — home screens
- * support placing multiple widgets, each pinned to a different habit.
- */
 class WidgetConfigActivity : AppCompatActivity() {
-
-    private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setResult(RESULT_CANCELED)
+        val widget = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        if (intent.action != AppWidgetManager.ACTION_APPWIDGET_CONFIGURE || widget !in HabitWidgetProvider.ids(this)) {
+            finish()
+            return
+        }
         val binding = ActivityWidgetConfigBinding.inflate(layoutInflater)
         setContentView(binding.root)
-
-        // If the user backs out without picking a habit, the widget should
-        // not be added.
-        setResult(RESULT_CANCELED)
-
-        widgetId = intent?.extras?.getInt(
-            AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID
-        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-
-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        WindowInsetsControllerCompat(window, binding.root).isAppearanceLightNavigationBars =
+            resources.getBoolean(R.bool.light_system_bars)
+        binding.openAppButton.setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java))
             finish()
-            return
         }
-
-        val repo = HabitRepository(this)
-        val habits = repo.load().habits
-
-        if (habits.isEmpty()) {
-            binding.emptyMessage.visibility = android.view.View.VISIBLE
-            binding.habitListView.visibility = android.view.View.GONE
-            binding.openAppButton.setOnClickListener {
-                startActivity(Intent(this, MainActivity::class.java))
-                finish()
+        val repository = HabitRepository(this)
+        var saving = false
+        fun save(habit: String?) {
+            if (saving || widget !in HabitWidgetProvider.ids(this)) return
+            saving = true
+            lifecycleScope.launch {
+                try {
+                    if (habit == null) repository.clearWidgets(intArrayOf(widget)) else repository.bindWidget(widget, habit)
+                    // The host expects an initial update from the configuration activity.
+                    HabitWidgetProvider.renderAll(this@WidgetConfigActivity, intArrayOf(widget), repository.nativeSnapshot().tracker)
+                    NativeWork.request(this@WidgetConfigActivity)
+                    setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget))
+                    finish()
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    Toast.makeText(this@WidgetConfigActivity, R.string.widget_save_error, Toast.LENGTH_LONG).show()
+                } finally {
+                    saving = false
+                }
             }
-            return
         }
-
-        val labels = habits.map { "${it.icon}  ${it.name}" }
-        binding.habitListView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
-        binding.habitListView.setOnItemClickListener { _, _, position, _ ->
-            val chosen = habits[position]
-            repo.setWidgetHabit(widgetId, chosen.id)
-
-            val appWidgetManager = AppWidgetManager.getInstance(this)
-            HabitWidgetProvider.updateWidget(this, appWidgetManager, widgetId)
-
-            val resultValue = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-            setResult(RESULT_OK, resultValue)
-            finish()
+        binding.overviewButton.setOnClickListener { save(null) }
+        lifecycleScope.launch {
+            try {
+                val state = repository.nativeSnapshot().tracker
+                val habits = state.habits.filter { state.latestSchedule(it.id)?.archived == false }
+                binding.emptyMessage.isVisible = habits.isEmpty()
+                val titles = habits.map { getString(R.string.habit_row, it.icon, it.name) }
+                binding.habitListView.adapter = ArrayAdapter(this@WidgetConfigActivity, android.R.layout.simple_list_item_1, titles)
+                binding.habitListView.setOnItemClickListener { _, _, position, _ -> save(habits[position].id) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                binding.emptyMessage.setText(R.string.storage_recovery_message)
+                binding.emptyMessage.isVisible = true
+            }
         }
     }
 }

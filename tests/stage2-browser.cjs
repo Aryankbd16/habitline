@@ -4,16 +4,26 @@ const { mkdtempSync, readFileSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { once } = require('node:events')
+const { stripVTControlCharacters } = require('node:util')
+const { randomUUID } = require('node:crypto')
+const { setTimeout: delay } = require('node:timers/promises')
+const Database = require('better-sqlite3')
+const { syncStore } = require('../server/sync-store.cjs')
+const { describeBrowserOutput, describeCommand, linuxEdgeSnapshot } = require('./fixtures/edge-startup-diagnostics.cjs')
+const { EdgeStartupTimeout, waitForEdgePage } = require('./fixtures/edge-readiness.cjs')
 
 const work = mkdtempSync(join(tmpdir(), 'habitline-browser-'))
 const children = []
 const errors = []
 const start = (exe, args, options = {}) => {
-  const process = spawn(exe, args, { ...options, windowsHide: true })
-  children.push(process)
-  process.on('error', (error) => errors.push(error.message))
-  process.stderr.on('data', (chunk) => errors.push(chunk.toString()))
-  return process
+  const child = spawn(exe, args, { ...options, windowsHide: true })
+  children.push({ child, processGroup: options.detached })
+  child.on('error', (error) => errors.push(error.message))
+  child.stderr.on('data', (chunk) => {
+    errors.push(chunk.toString())
+    if (errors.length > 4) errors.shift()
+  })
+  return child
 }
 
 async function waitFor(check, label) {
@@ -23,28 +33,118 @@ async function waitFor(check, label) {
       const result = await check()
       if (result) return result
     } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    await delay(150)
   } while (Date.now() < deadline)
   throw new Error('Timed out waiting for ' + label)
 }
 
+async function startEdge() {
+  const attempts = process.platform === 'linux' ? 2 : 1
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await startEdgeAttempt(attempt)
+    } catch (error) {
+      if (!(error instanceof EdgeStartupTimeout) || attempt === attempts) throw error
+      console.warn(error.message)
+      console.warn('Retrying Edge startup once with a fresh browser profile.')
+    }
+  }
+}
+
+async function startEdgeAttempt(attempt) {
+  const linux = process.platform === 'linux'
+  const exe = process.env.EDGE_EXE || (linux ? 'microsoft-edge' : 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe')
+  const profile = join(work, `edge-profile-${attempt}`)
+  const args = ['--headless=new', '--ignore-certificate-errors', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--remote-debugging-port=0', '--user-data-dir=' + profile]
+  const env = { ...process.env }
+  if (linux) {
+    args.push('--ozone-platform=headless', '--disable-dev-shm-usage')
+    // Let Chromium disable D-Bus session autolaunch instead of inheriting a desktop session address.
+    delete env.DBUS_SESSION_BUS_ADDRESS
+  }
+  args.push('about:blank')
+  const edge = start(exe, args, { env, detached: linux, stdio: ['ignore', 'pipe', 'pipe'] })
+  const entry = children.at(-1)
+  let stdout = ''
+  let stderr = ''
+  let spawnError
+  edge.on('error', (error) => { spawnError = error })
+  edge.stdout.on('data', (chunk) => { stdout = (stdout + chunk).slice(-16384) })
+  edge.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-16384) })
+  const fail = (reason, ErrorType = Error) => {
+    let status = 'still running'
+    if (spawnError) status = 'spawn failed'
+    else if (edge.exitCode !== null || edge.signalCode !== null) status = `exit code ${edge.exitCode}, signal ${edge.signalCode}`
+    const details = [
+      `Edge startup attempt ${attempt} failed: ${reason} (PID ${edge.pid ?? 'unassigned'}, ${status})`,
+      `Command: ${linux ? describeCommand([exe, ...args], args, profile) : exe + ' ' + args.join(' ')}`,
+      `Edge stdout:\n${linux ? describeBrowserOutput(stdout) : stdout.trim() || '(empty)'}`,
+      `Edge stderr:\n${linux ? describeBrowserOutput(stderr) : stderr.trim() || '(empty)'}`,
+    ]
+    if (linux) {
+      try {
+        details.push(linuxEdgeSnapshot(edge, profile, args, env, process.env))
+      } catch {
+        details.push('Linux Edge startup snapshot unavailable')
+      }
+    }
+    const error = new ErrorType(details.join('\n'))
+    error.linuxEdgeStartup = linux
+    return error
+  }
+
+  try {
+    return await waitForEdgePage({
+      checkProcess() {
+        if (spawnError) throw fail(linux ? `could not spawn Edge (${spawnError.code || spawnError.name})` : spawnError.message)
+        if (edge.exitCode !== null || edge.signalCode !== null) throw fail('process exited before DevTools became ready')
+      },
+      readPort() {
+        try {
+          const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim()
+          if (port) return port
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw fail(`could not read DevToolsActivePort: ${linux ? error.code || error.name : error.message}`)
+        }
+        return `${stderr}\n${stdout}`.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\//)?.[1]
+      },
+      onPort(port, elapsed) {
+        console.log(`Edge startup attempt ${attempt} published DevTools port ${port} in ${elapsed} ms.`)
+      },
+    })
+  } catch (error) {
+    if (!(error instanceof EdgeStartupTimeout)) throw error
+    const diagnostic = fail(error.message, EdgeStartupTimeout)
+    try {
+      await stopChild(entry)
+    } catch (cleanupError) {
+      console.warn(diagnostic.message)
+      throw new Error('Edge startup cleanup failed', { cause: cleanupError })
+    }
+    edge.stdout.destroy()
+    edge.stderr.destroy()
+    children.splice(children.indexOf(entry), 1)
+    throw diagnostic
+  }
+}
+
 async function main() {
-  const server = start(process.execPath, ['server/index.cjs'], {
+  const adapterArgs = process.env.HABITLINE_TEST_WIFI_IP ? [] : ['--require', './tests/fixtures/browser-pairing-network.cjs']
+  const server = start(process.execPath, [...adapterArgs, 'server/index.cjs'], {
     env: { ...process.env, PORT: '0', DATA_DIR: work, DATABASE_PATH: join(work, 'browser.db'), NODE_ENV: 'test' },
   })
   const [stdout] = await once(server.stdout, 'data')
   const backend = stdout.toString().match(/http:\/\/localhost:\d+/)[0].replace('localhost', '127.0.0.1')
-  const web = start(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '0'], {
+  const mode = process.argv.includes('--preview') ? ['preview'] : []
+  const web = start(process.execPath, ['node_modules/vite/bin/vite.js', ...mode, '--host', '127.0.0.1', '--port', '0'], {
     cwd: 'web', env: { ...process.env, HABITLINE_API_TARGET: backend },
   })
   let output = ''
   web.stdout.on('data', (chunk) => { output += chunk })
-  const site = await waitFor(() => output.match(/https:\/\/127\.0\.0\.1:\d+/)?.[0], 'Vite startup')
-  const edge = process.env.EDGE_EXE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-  start(edge, ['--headless=new', '--ignore-certificate-errors', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + work, 'about:blank'])
-  const debugPort = await waitFor(() => readFileSync(join(work, 'DevToolsActivePort'), 'utf8').split('\n')[0], 'Edge startup')
-  const tabs = await (await fetch('http://127.0.0.1:' + debugPort + '/json/list')).json()
-  const socket = new WebSocket(tabs.find((tab) => tab.type === 'page').webSocketDebuggerUrl)
+  const loopbackSite = await waitFor(() => stripVTControlCharacters(output).match(/https:\/\/127\.0\.0\.1:\d+/)?.[0], 'Vite startup')
+  const site = loopbackSite.replace('127.0.0.1', 'localhost')
+  const socket = new WebSocket(await startEdge())
   let sequence = 0
   const pending = new Map()
   const exceptions = []
@@ -92,6 +192,11 @@ async function main() {
     await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
     await call('Page.navigate', { url: site })
     await appear('Welcome back')
+    assert.equal(await evaluate("(async () => (await fetch('/api/pairing/interface', { method: 'POST', headers: { 'X-Habitline-Request': '1' } })).status)()"), 401)
+    assert.deepEqual(await evaluate(`(async () => {
+      const response = await fetch('/api/pairing', { headers: { 'X-Forwarded-Host': location.host } })
+      return [response.status, (await response.json()).reason]
+    })()`), [403, 'forwarded_header'])
     assert.deepEqual(await evaluate("(async () => { const r = await fetch('/api/goals'); return [r.status, r.headers.get('content-type').includes('application/json')] })()"), [401, true])
     await click('Create an account')
     await fill('input[autocomplete=name]', 'Browser Tester')
@@ -351,24 +456,186 @@ async function main() {
     await click('Activity')
     await click('🔥 0')
     await appear('🔥 1')
+    await click('Settings', 'a')
+    await appear('Export portable backup')
+    await appear('Local Wi-Fi pairing')
+    await appear('Wi-Fi pairing is off.')
+    const pairingStatus = () => evaluate("fetch('/api/pairing').then(r => r.json())")
+    const expectedIp = process.env.HABITLINE_TEST_WIFI_IP || '127.0.0.1'
+    const initial = await pairingStatus()
+    const address = initial.interfaces.find(row => row.ip === expectedIp)
+    assert.ok(address, 'Expected Wi-Fi interface is listed')
+    await fill('label select:has(option[value*="' + expectedIp + '"])', JSON.stringify([address.name, address.ip]))
+    assert.equal(await evaluate(`fetch('/api/pairing/interface', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Habitline-Request': '1' },
+      body: JSON.stringify({name: 'Invalid', ip: '0.0.0.0'}) }).then(r => r.status)`), 400)
+    await click('Enable selected address')
+    await appear('Listening on')
+    const active = await pairingStatus()
+    assert.equal(active.state, 'available')
+    assert.equal(active.selected.ip, expectedIp)
+    assert.ok(active.fingerprint)
+    await click('Enable selected address')
+    await waitFor(() => evaluate("Array.from(document.querySelectorAll('button')).some(b => b.textContent === 'Pair Android device' && !b.disabled)"), 'repeat activation')
+    assert.deepEqual((await pairingStatus()).selected, active.selected)
+    await click('Pair Android device')
+    await appear('Manual pairing code')
+    await waitFor(() => evaluateFn((ip, fingerprint) => {
+      const value = document.querySelector('textarea[readonly]')?.value
+      if (!value?.startsWith('habitline-pair:v1:')) return false
+      const offer = JSON.parse(atob(value.split(':')[2].replace(/-/g, '+').replace(/_/g, '/')))
+      return offer.ip === ip && offer.fingerprint === fingerprint && offer.expires > Date.now()
+        && document.querySelector('img[alt="One-time Wi-Fi pairing QR code"]')?.naturalWidth > 0
+    }, expectedIp, active.fingerprint), 'rendered pairing QR and matching manual offer')
+    const qrSelector = 'img[alt="One-time Wi-Fi pairing QR code"]'
+    const firstId = (await pairingStatus()).offers[0].id
+    await evaluateFn(selector => document.querySelector(selector).dispatchEvent(new Event('error')), qrSelector)
+    await appear('Enter the manual code on Android')
+    assert.ok(await evaluate("document.querySelector('textarea[readonly]').value.startsWith('habitline-pair:v1:')"))
+    await evaluate('window.beforePairingReload = true')
+    await call('Page.reload', {})
+    await waitFor(() => evaluate('!window.beforePairingReload'), 'new Settings document')
+    await appear('Manual pairing code')
+    await waitFor(() => evaluateFn(selector => document.querySelector(selector)?.naturalWidth > 0, qrSelector), 'QR after Settings reload')
+    assert.equal((await pairingStatus()).offers[0].id, firstId)
+    await click('Cancel pairing')
+    await appear('Pair Android device')
+    assert.ok(await evaluateFn(selector => !document.querySelector(selector), qrSelector))
+    await click('Pair Android device')
+    await appear('Manual pairing code')
+    const nextOffer = (await pairingStatus()).offers[0]
+    assert.notEqual(nextOffer.id, firstId)
+    assert.ok(await evaluateFn(id => {
+      const code = document.querySelector('textarea[readonly]').value
+      return JSON.parse(atob(code.split(':')[2].replace(/-/g, '+').replace(/_/g, '/'))).offer === id
+    }, nextOffer.id))
+    await evaluateFn(expires => { window.originalNow = Date.now; Date.now = () => expires }, nextOffer.expires)
+    await appear('Pairing offer expired.')
+    assert.ok(await evaluateFn(selector => !document.querySelector(selector) && !document.querySelector('textarea[readonly]'), qrSelector))
+    await evaluate('Date.now = window.originalNow; delete window.originalNow')
+    await click('Turn off pairing')
+    await appear('Wi-Fi pairing is off.')
+    assert.equal((await pairingStatus()).offers.length, 0)
+    await click('Enable selected address')
+    await appear('Listening on')
+    assert.equal((await pairingStatus()).fingerprint, active.fingerprint)
+    await click('Turn off pairing')
+    await appear('Wi-Fi pairing is off.')
+    console.log('Pairing activation, QR/manual offer and reactivation passed on ' + expectedIp)
+    assert.equal(await evaluate(`(async () => {
+      const result = await fetch('/api/backup/export')
+      if (!result.ok) throw Error('Export status ' + result.status)
+      window.backupForTest = await result.blob()
+      return window.backupForTest.size > 100
+    })()`), true)
+    const chooseBackup = async () => evaluate(`(() => {
+      const input = document.querySelector('input[aria-label="Backup file"]')
+      const files = new DataTransfer()
+      files.items.add(new File([window.backupForTest], 'browser.habitline'))
+      input.files = files.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await chooseBackup()
+    await appear('Backup preview')
+    await click('Merge backup')
+    await appear('Backup applied. 0 records added.')
+    await chooseBackup()
+    await appear('Backup preview')
+    await click('Replace tracker')
+    await click('Confirm replacement')
+    await appear('Tracker replaced.')
+    assert.equal(await evaluate("(async () => (await fetch('/api/backup/recovery')).status)()"), 200)
+    await appear('Pair an Android phone to synchronize tracker data.')
+    const account = await evaluate("(async () => (await (await fetch('/api/auth/session')).json()).user.id)()")
+    const device = randomUUID()
+    const db = new Database(join(work,'browser.db'))
+    try {
+      db.pragma('foreign_keys=ON')
+      db.prepare("INSERT INTO pairing_devices VALUES (?,?,?,?,?,?,?,1,2,1,NULL,NULL)")
+        .run(device,account,randomUUID(),randomUUID(),'browser-fixture-key','browser-test','Paired test phone')
+      await click('Refresh sync status')
+      await appear('Paired test phone')
+      await click('Sync Now')
+      await appear('Waiting for Android to connect.')
+      assert.equal(await evaluate("document.body.innerText.includes('Last sync')"),false)
+      await click('Refresh sync status')
+      await appear('Waiting for Android to connect.')
+      const store = syncStore(db,{ apply: () => null })
+      const identity = { account,device }
+      const state = db.transaction(() => store.openConfirmed(identity))()
+      store.ack(identity,{ version: 1,generation: state.generation,session: state.session,cursor: state.cursor,final: true })
+      await click('Refresh sync status')
+      await appear('Last sync')
+      assert.equal(await evaluate("document.body.innerText.includes('Waiting for Android to connect.')"),false)
+    } finally {
+      db.close()
+    }
     assert.deepEqual(exceptions, [])
     console.log('Browser workflows passed')
   } catch (error) {
-    console.error(await evaluate('document.body?.innerText').catch(() => 'Page unavailable'))
+    const page = await evaluate('document.body?.innerText').catch(() => 'Page unavailable')
+    console.error(page?.replace(/habitline-pair:v1:[A-Za-z0-9_-]+/g, '[pairing code redacted]'))
     throw error
   } finally {
     socket.close()
   }
 }
 
-main().catch((error) => {
-  console.error(error, errors.slice(-4).join('\n'))
-  process.exitCode = 1
-}).finally(async () => {
-  for (const child of children.reverse()) {
-    if (child.exitCode !== null || child.signalCode !== null) continue
-    const exited = once(child, 'exit')
-    if (child.kill()) await exited
+async function stopChild({ child, processGroup }) {
+  if (!child.pid) return
+  const running = () => child.exitCode === null && child.signalCode === null
+  const signal = (name) => {
+    if (!processGroup) {
+      if (running()) child.kill(name)
+      return
+    }
+    try {
+      process.kill(-child.pid, name)
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
   }
-  try { rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }) } catch {}
-})
+  const stopped = async () => {
+    for (let attempt = 0; running() && attempt < 30; attempt++) await delay(100)
+    return !running()
+  }
+  signal('SIGTERM')
+  await stopped()
+  // A Linux browser worker can survive the browser process, so signal the whole group.
+  signal('SIGKILL')
+  if (!await stopped()) throw new Error(`Process ${child.pid} did not exit after SIGKILL`)
+}
+
+async function cleanup() {
+  for (const entry of [...children].reverse()) {
+    try {
+      await stopChild(entry)
+    } catch (error) {
+      console.error('Could not stop browser test process:', error)
+      process.exitCode = 1
+    } finally {
+      entry.child.stdout.destroy()
+      entry.child.stderr.destroy()
+    }
+  }
+  try {
+    rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 })
+  } catch (error) {
+    console.error('Could not remove browser test directory:', error)
+    process.exitCode = 1
+  }
+}
+
+let cleaningUp
+const finish = () => cleaningUp ??= cleanup()
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.once(signal, async () => {
+    await finish()
+    process.exit(code)
+  })
+}
+
+main().catch((error) => {
+  console.error(error, error.linuxEdgeStartup ? '' : errors.join('\n'))
+  process.exitCode = 1
+}).finally(finish)

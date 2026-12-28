@@ -1,0 +1,35 @@
+<resources>
+    <string name="fixed_schedule">Fixed schedule</string>
+    <string name="flexible_week">Flexible · weekly target</string>
+    <string name="flexible_month">Flexible · monthly target</string>
+    <string name="frequency_count">Completion target</string>
+    <string name="frequency_help">Complete on any day, once per day.</string>
+    <string name="frequency_invalid">Enter a whole-number target from 1 to %1$d.</string>
+    <string name="frequency_week_progress">%1$d of %2$d this week</string>
+    <string name="frequency_month_progress">%1$d of %2$d this month</string>
+    <string name="frequency_remaining">%1$s · %2$d remaining · %3$d%%</string>
+    <plurals name="frequency_days_left">
+        <item quantity="one">%d day left</item>
+        <item quantity="other">%d days left</item>
+    </plurals>
+    <string name="frequency_achieved">Target achieved</string>
+    <string name="widget_month_description">Current month for one habit</string>
+    <string name="widget_month_count">%1$d completed this month</string>
+    <string name="widget_month_scheduled_count">%1$d of %2$d scheduled this month</string>
+    <string name="widget_period_short">%1$d/%2$d %3$s</string>
+    <string name="widget_count_fraction">%1$d/%2$d</string>
+    <string name="widget_week_short">week</string>
+    <string name="widget_month_short">month</string>
+    <string name="widget_marked_count">%d done</string>
+    <string name="widget_calendar_date">%1$s, %2$s</string>
+    <string name="widget_calendar_today">Today, %1$s</string>
+    <string name="widget_calendar_completed">Completed</string>
+    <string name="widget_calendar_pending">Scheduled</string>
+    <string name="widget_calendar_off">Off schedule</string>
+    <string name="widget_calendar_flexible">Flexible day</string>
+    <string name="widget_calendar_future">Future date</string>
+    <string name="widget_select_habit">Select a habit</string>
+    <string name="widget_reconfigure_habit">Change the habit for the %1$s widget</string>
+    <string name="widget_today_mark">Mark today complete</string>
+    <string name="widget_today_done">Completed today</string>
+</resources>

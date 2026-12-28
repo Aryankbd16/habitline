@@ -34,16 +34,30 @@ module.exports = function installProgress({ app, db, requireUser, invalid, valid
   `
   const contributionCount = db.prepare('SELECT COUNT(*) AS completed ' + contributionRows)
   const thresholdDate = db.prepare('SELECT c.date ' + contributionRows + ' ORDER BY c.date, c.habit_id LIMIT 1 OFFSET ?')
-  const completionDates = db.prepare('SELECT date FROM completions WHERE habit_id = ? AND user_id = ? AND date <= ? ORDER BY date')
+  const completionRows = 'SELECT c.date FROM completions c WHERE c.habit_id = ? AND c.user_id = ? AND c.date <= ?'
+  const completionDates = db.prepare(completionRows + ' ORDER BY c.date')
+  // Earlier F1 imports recorded foreign origin. New imports also record ingestion.
+  const localHistory = ` AND NOT EXISTS (
+    SELECT 1 FROM portable_metadata m WHERE m.user_id = c.user_id
+      AND m.type = 'imported-completion' AND m.record_id = c.id
+  ) AND NOT EXISTS (
+    SELECT 1 FROM portable_metadata m WHERE m.user_id = c.user_id
+      AND m.type = 'origin' AND m.record_id = 'completion/' || c.id
+  )`
+  let backfillQueries
   const award = db.prepare('INSERT INTO milestones VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, kind, subject_id) DO NOTHING')
   const earnedKinds = db.prepare('SELECT kind FROM milestones WHERE user_id = ? AND subject_id = ?')
   const writeLink = db.prepare('INSERT INTO goal_habits VALUES (?, ?)')
   const clearLinks = db.prepare('DELETE FROM goal_habits WHERE goal_id = ?')
   const linkedGoals = db.prepare('SELECT g.* FROM goals g JOIN goal_habits gh ON gh.goal_id = g.id WHERE gh.habit_id = ? AND g.user_id = ?')
 
-  function goalProgress(goal, today) {
+  function goalWindow(goal, today) {
     const end = [today, goal.target_date, goal.archived_on].filter(Boolean).sort()[0]
-    const parameters = [goal.user_id, goal.id, goal.start_date, end]
+    return [goal.user_id, goal.id, goal.start_date, end]
+  }
+
+  function goalProgress(goal, today) {
+    const parameters = goalWindow(goal, today)
     const { completed } = contributionCount.get(...parameters)
     return {
       completed,
@@ -60,15 +74,15 @@ module.exports = function installProgress({ app, db, requireUser, invalid, valid
     }
   }
 
-  function awardGoal(goal, today) {
-    const { reachedOn } = goalProgress(goal, today)
+  function awardGoal(goal, today, threshold = thresholdDate) {
+    const reachedOn = threshold.get(...goalWindow(goal, today), goal.target - 1)?.date
     if (reachedOn) award.run(goal.user_id, 'goal-target', goal.id, goal.title, 'Reached the goal target of ' + goal.target + (goal.target === 1 ? ' habit completion.' : ' habit completions.'), reachedOn)
   }
 
-  function awardHabit(userId, row, today) {
+  function awardHabit(userId, row, today, dates = completionDates) {
     const kinds = new Set(earnedKinds.all(userId, row.id).map(({ kind }) => kind))
     if (['habit-7', 'habit-30', 'streak-7'].every((kind) => kinds.has(kind))) return
-    const records = completionDates.all(row.id, userId, today).map(({ date }) => date)
+    const records = dates.all(row.id, userId, today).map(({ date }) => date)
     for (const target of [7, 30]) {
       if (records.length >= target && !kinds.has('habit-' + target)) {
         award.run(userId, 'habit-' + target, row.id, row.name, 'Logged ' + target + ' completed occurrences.', records[target - 1])
@@ -85,8 +99,15 @@ module.exports = function installProgress({ app, db, requireUser, invalid, valid
   }
 
   const syncMilestones = db.transaction((userId, today) => {
-    for (const habit of db.prepare('SELECT * FROM habits WHERE user_id = ?').all(userId)) awardHabit(userId, habit, today)
-    for (const goal of goalsFor.all(userId)) awardGoal(goal, today)
+    // The portable tables are installed by startup after the Stage E progress tables.
+    backfillQueries ??= {
+      dates: db.prepare(completionRows + localHistory + ' ORDER BY c.date'),
+      threshold: db.prepare('SELECT c.date ' + contributionRows + localHistory + ' ORDER BY c.date, c.habit_id LIMIT 1 OFFSET ?'),
+    }
+    for (const habit of db.prepare('SELECT * FROM habits WHERE user_id = ?').all(userId)) {
+      awardHabit(userId, habit, today, backfillQueries.dates)
+    }
+    for (const goal of goalsFor.all(userId)) awardGoal(goal, today, backfillQueries.threshold)
   })
 
   function validate(input, userId) {
@@ -146,5 +167,5 @@ module.exports = function installProgress({ app, db, requireUser, invalid, valid
       FROM milestones WHERE user_id = ? ORDER BY earned_on DESC, kind, subject_id`).all(req.userId) })
   })
 
-  return { syncHabit, syncMilestones }
+  return { syncHabit }
 }

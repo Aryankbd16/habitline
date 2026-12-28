@@ -1,0 +1,529 @@
+name: Android APK
+
+on:
+  push:
+    branches: [habitline_checkpointBranch]
+    paths:
+      - 'android/**'
+      - 'docs/android-signing-registry.json'
+      - 'shared/fixtures/**'
+      - 'tests/phase5-schedules.test.cjs'
+      - 'tests/stage-d-parity.test.cjs'
+      - 'tests/portable-*.test.cjs'
+      - 'tests/fixtures/laptop-stage-e.sql'
+      - 'server/portable-*.cjs'
+      - 'server/pairing*.cjs'
+      - 'tests/pairing.test.cjs'
+      - 'tests/stage2-browser.cjs'
+      - 'tests/edge-readiness.test.cjs'
+      - 'tests/fixtures/edge-*.cjs'
+      - '.github/workflows/android-upgrade-validation.yml'
+      - 'tests/sync-*.test.cjs'
+      - 'server/sync-*.cjs'
+      - 'package-lock.json'
+      - 'web/src/components/LocalPairing.jsx'
+      - 'web/src/lib/backupService.js'
+      - '.github/workflows/android-apk.yml'
+      - '.gitattributes'
+  workflow_dispatch:
+    inputs:
+      verify_production_credentials:
+        description: Verify production credentials on a disposable APK without publication
+        type: boolean
+        default: false
+      reviewed_sha:
+        description: Exact reviewed checkpoint commit for any signing operation
+        type: string
+        required: false
+      release_tag:
+        description: Optional existing android-v tag identifying this checkpoint commit
+        type: string
+        required: false
+      signed_preview2:
+        description: Validate Preview 2 and publish only when approved
+        type: boolean
+        default: false
+      signed_release:
+        description: Build a signed release after verification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      BUILD_TOOLS: 34.0.0
+    outputs:
+      version: ${{ steps.inspect.outputs.version }}
+      code: ${{ steps.inspect.outputs.code }}
+      regression_passed: ${{ steps.android_gate.outputs.passed }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify checkout matches the workflow SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Test signing policy and check requested identity
+        id: signing_policy
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/habitline_checkpointBranch && "$RELEASE_TAG" =~ ^android-v[0-9][a-zA-Z0-9.+_-]*$ ]]
+            test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+          fi
+          if [[ "${{ inputs.signed_release }}" == true || "${{ inputs.verify_production_credentials }}" == true || "${{ inputs.signed_preview2 }}" == true ]]; then
+            [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ && "$REVIEWED_SHA" == "$GITHUB_SHA" ]]
+          fi
+          python3 -B -m unittest discover -s android/ci -p 'test_*.py'
+          if [[ "${{ inputs.verify_production_credentials }}" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/habitline_checkpointBranch && "${{ inputs.signed_preview2 }}" != true && "${{ inputs.signed_release }}" != true ]]
+          elif [[ "${{ inputs.signed_preview2 }}" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/habitline_checkpointBranch && "${{ inputs.signed_release }}" != true ]]
+            python3 android/ci/sign_apk.py preview2 --preflight
+          elif [[ "${{ inputs.signed_release }}" == true ]]; then
+            python3 android/ci/sign_apk.py production --preflight
+          fi
+
+      - name: Install locked pairing fixture dependencies
+        run: npm ci --omit=dev
+
+      - name: Verify Gradle bootstrap and select JDK 17
+        working-directory: android
+        run: |
+          echo 'cb0da6751c2b753a16ac168bb354870ebb1e162e9083f116729cec9c781156b8  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+          echo 'bf2ca3f9d7c42b831380b47ab9e7594ddc33054b3e09253a0c4862353d5d604b  gradlew' | sha256sum --check
+          grep -Fx 'distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip' gradle/wrapper/gradle-wrapper.properties
+          grep -Fx 'distributionSha256Sum=544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da2009b961d' gradle/wrapper/gradle-wrapper.properties
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+
+      - name: Install build packages on runner
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' "build-tools;$BUILD_TOOLS" 'platform-tools'
+          java -version
+          android/gradlew --version
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon --stacktrace --console=plain :app:assembleDebug :app:signingReport 2>&1 | tee assemble.log
+
+      - name: Verify signature and read packaged manifest
+        id: inspect
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          sdk="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" | tee android/debug-signature.log
+          store=$(awk '/^Variant: debug$/ {debug=1; next} /^Variant:/ {debug=0} debug && /^Store: / {sub(/^Store: /,""); print}' android/assemble.log)
+          test_pin=$(awk '/^Variant: debug$/ {debug=1; next} /^Variant:/ {debug=0} debug && /^SHA-256: / {gsub(/:/,"",$2); print tolower($2)}' android/assemble.log)
+          [[ -f "$store" && "$test_pin" =~ ^[0-9a-f]{64}$ ]]
+          grep -Fx 'Number of signers: 1' android/debug-signature.log
+          grep -Eq '^Signer #1 certificate DN: .*CN=Android Debug(,|$)' android/debug-signature.log
+          if ! grep -Fxi "Signer #1 certificate SHA-256 digest: $test_pin" android/debug-signature.log; then
+            echo "Gradle's reported debug signer $test_pin does not match the packaged APK."
+            exit 1
+          fi
+          printf '%s\n' "$test_pin" > "$RUNNER_TEMP/test-cert.sha256"
+          printf 'test_store=%s\n' "$store" >> "$GITHUB_OUTPUT"
+          "$sdk/aapt" dump badging "$apk" > android/debug-manifest.log
+          "$sdk/aapt" dump permissions "$apk" > android/debug-permissions.log
+          grep -F "package: name='com.habitline'" android/debug-manifest.log
+          grep -Fx "sdkVersion:'26'" android/debug-manifest.log
+          for permission in INTERNET ACCESS_NETWORK_STATE CAMERA; do
+            grep -Fx "uses-permission: name='android.permission.$permission'" android/debug-permissions.log
+          done
+          if grep -Eq 'android\.permission\.(SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CHANGE_WIFI_STATE|NEARBY_WIFI_DEVICES)' android/debug-permissions.log; then
+            echo 'The debug APK requested an unexpected exact-alarm, location, or Wi-Fi permission.' >&2
+            exit 1
+          fi
+          "$sdk/aapt" dump xmltree "$apk" AndroidManifest.xml > android/debug-manifest-tree.log
+          grep -E 'android:usesCleartextTraffic.*=\(type 0x12\)0x0$' android/debug-manifest-tree.log
+          version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" android/debug-manifest.log)
+          [[ "$version" =~ ^[a-zA-Z0-9._+-]+$ ]]
+          code=$(sed -n "s/^package: name='com.habitline' versionCode='\([0-9]*\)'.*/\1/p" android/debug-manifest.log)
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            head -n 3 android/debug-manifest.log
+            stat --printf='%s bytes\n' "$apk"
+            sha256sum "$apk"
+            echo "Commit $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assemble unsigned Preview 2 and prepare an emulator-only copy
+        id: preview
+        if: '!inputs.verify_production_credentials'
+        working-directory: android
+        env:
+          TEST_PASS: android
+          TEST_STORE: ${{ steps.inspect.outputs.test_store }}
+        run: |
+          ./gradlew --no-daemon -PunsignedCandidate=true :app:assemblePreview2 :app:testPreview2UnitTest :app:lintPreview2
+          unsigned=app/build/outputs/apk/preview2/app-preview2-unsigned.apk
+          if [[ "${{ inputs.signed_preview2 }}" == true ]]; then
+            mkdir -p "$RUNNER_TEMP/candidates"
+            cp "$unsigned" "$RUNNER_TEMP/candidates/current.apk"
+          fi
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign --ks "$TEST_STORE" \
+            --ks-key-alias androiddebugkey --ks-pass env:TEST_PASS --key-pass env:TEST_PASS \
+            --out "$RUNNER_TEMP/emulator-only.apk" "$unsigned"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/emulator-only.apk" > preview-test-signature.log
+          read -r test_pin _ < "$RUNNER_TEMP/test-cert.sha256"
+          grep -Fxi "Signer #1 certificate SHA-256 digest: $test_pin" preview-test-signature.log
+          echo "apk=$RUNNER_TEMP/emulator-only.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Test offline upgrades, Room, and Keystore pairing on API 34
+        id: api34
+        if: ${{ !cancelled() && !inputs.verify_production_credentials && steps.inspect.outcome == 'success' }}
+        env:
+          HABITLINE_PREVIEW_APK: ${{ steps.preview.outputs.apk }}
+        run: |
+          mkdir "$RUNNER_TEMP/habitline-prototype"
+          git archive 8dc549d88534089f81d97706e6e7bdc5907408fb android | tar -x -C "$RUNNER_TEMP/habitline-prototype"
+          android/gradlew -p "$RUNNER_TEMP/habitline-prototype/android" --no-daemon :app:assembleDebug
+          export BASELINE_APK="$RUNNER_TEMP/habitline-prototype/android/app/build/outputs/apk/debug/app-debug.apk"
+          mkdir "$RUNNER_TEMP/habitline-stage-c"
+          git archive e7b60d429c5690a3c2795337afc668e402c008f1 android | tar -x -C "$RUNNER_TEMP/habitline-stage-c"
+          android/gradlew -p "$RUNNER_TEMP/habitline-stage-c/android" --no-daemon :app:assembleDebug
+          export STAGE_C_APK="$RUNNER_TEMP/habitline-stage-c/android/app/build/outputs/apk/debug/app-debug.apk"
+          mkdir "$RUNNER_TEMP/habitline-stage-d"
+          git archive d7025e4bc474d61c819e74f8b838e205f4058f82 android | tar -x -C "$RUNNER_TEMP/habitline-stage-d"
+          android/gradlew -p "$RUNNER_TEMP/habitline-stage-d/android" --no-daemon :app:assembleDebug
+          export STAGE_D_APK="$RUNNER_TEMP/habitline-stage-d/android/app/build/outputs/apk/debug/app-debug.apk"
+          status=0
+          bash android/ci/emulator-smoke.sh 2>&1 | tee android/emulator.log || status=$?
+          if [[ -d android/app/build/outputs/androidTest-results/connected/debug ]]; then
+            cp -a android/app/build/outputs/androidTest-results/connected/debug android/android-test-api34
+          fi
+          exit "$status"
+
+      - name: Preserve Habitline Preview screen evidence
+        id: preview_evidence
+        if: steps.preview.outcome == 'success' && steps.api34.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habitline-preview-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/habitline-preview-ui/
+          if-no-files-found: error
+
+      - name: Run Android unit tests and lint
+        id: unit_lint
+        if: ${{ !cancelled() && !inputs.verify_production_credentials && steps.inspect.outcome == 'success' }}
+        working-directory: android
+        run: |
+          node --test ../tests/phase5-schedules.test.cjs ../tests/stage-d-parity.test.cjs
+          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug 2>&1 | tee checks.log
+
+      - name: Test native capabilities, backups, and Keystore pairing on API 26
+        id: api26
+        if: ${{ !cancelled() && !inputs.verify_production_credentials && steps.inspect.outcome == 'success' }}
+        env:
+          HABITLINE_EMULATOR_API: 26
+        run: bash android/ci/emulator-smoke.sh 2>&1 | tee android/emulator-api26.log
+
+      - name: Require completed Android regression checks
+        id: android_gate
+        if: '!inputs.verify_production_credentials'
+        env:
+          ANDROID_RESULTS: ${{ format('{0} {1} {2} {3} {4} {5} {6}', steps.signing_policy.outcome, steps.inspect.outcome, steps.preview.outcome, steps.api34.outcome, steps.preview_evidence.outcome, steps.unit_lint.outcome, steps.api26.outcome) }}
+        run: |
+          if [[ "$ANDROID_RESULTS" != 'success success success success success success success' ]]; then
+            echo 'A required Android regression check did not complete successfully.' >&2
+            exit 1
+          fi
+          echo 'passed=true' >> "$GITHUB_OUTPUT"
+
+      - name: Stage unsigned Preview 2 candidate for signing
+        if: inputs.signed_preview2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unsigned-candidate-${{ steps.inspect.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidates/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Record checksums for Android evidence
+        if: always()
+        run: |
+          {
+            find android -maxdepth 1 -type f -name '*.log' -print0
+            for folder in android/android-test-api34 android/app/build/reports android/app/build/test-results android/app/build/outputs/androidTest-results android/app/schemas; do
+              if [[ -d "$folder" ]]; then
+                find "$folder" -type f \( -name 'TEST-*.xml' -o -name 'lint-results-debug.xml' -o -path 'android/app/schemas/*' \) -print0
+              fi
+            done
+          } | sort -z | xargs -0 -r sha256sum > android/verification.sha256
+          sha256sum --check android/verification.sha256
+
+      - name: Preserve logs and test reports
+        id: verification_artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            android/*.log
+            android/verification.sha256
+            android/stage-c-emulator.png
+            android/stage-d-emulator.png
+            android/stage-e-emulator.png
+            android/android-test-api34/
+            android/app/build/reports/
+            android/app/build/test-results/
+            android/app/build/outputs/androidTest-results/
+            android/app/schemas/
+          if-no-files-found: warn
+
+      - name: Record verification archive digest
+        if: always()
+        env:
+          REPORT_ARCHIVE_SHA256: ${{ steps.verification_artifact.outputs.artifact-digest }}
+        run: echo "Verification archive SHA-256 $REPORT_ARCHIVE_SHA256" >> "$GITHUB_STEP_SUMMARY"
+
+  web-regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      regression_passed: ${{ steps.web_gate.outputs.passed }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify checkout matches the workflow SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install locked web and backend dependencies
+        id: web-deps
+        run: |
+          npm ci
+          npm ci --prefix web
+      - name: Run web and backend regressions
+        id: backend
+        run: |
+          fixtures="$RUNNER_TEMP/habitline-web-fixtures"
+          node tests/fixtures/seed-legacy-databases.cjs "$fixtures"
+          HABITLINE_TEST_SOURCE="$fixtures/legacy.db" \
+            HABITLINE_PHASE4_TEST_SOURCE="$fixtures/before-phase4.db" \
+            node --test tests/*.test.cjs
+      - name: Prepare the installed Edge sandbox
+        run: |
+          sandbox=/opt/microsoft/msedge/msedge-sandbox
+          package=microsoft-edge-stable
+          [[ -f "$sandbox" && ! -L "$sandbox" ]]
+          dpkg-query -L "$package" | grep -Fx "$sandbox" > /dev/null
+          checksum=$(dpkg-query --control-show "$package" md5sums | awk -v file="${sandbox#/}" '$2 == file { print $1 }')
+          [[ "$checksum" =~ ^[a-f0-9]{32}$ ]]
+          printf '%s  %s\n' "$checksum" "$sandbox" | md5sum --check
+          stat -c 'Edge sandbox before setup: %u:%g %a' "$sandbox"
+          if [[ "$(stat -c '%u:%g %a' "$sandbox")" != '0:0 4755' ]]; then
+            sudo chown root:root "$sandbox"
+            sudo chmod 4755 "$sandbox"
+          fi
+          [[ -x "$sandbox" && "$(stat -c '%u:%g %a' "$sandbox")" == '0:0 4755' ]]
+      - name: Run browser regression
+        id: browser
+        run: |
+          EDGE_EXE=$(command -v microsoft-edge)
+          "$EDGE_EXE" --version
+          EDGE_EXE="$EDGE_EXE" node tests/stage2-browser.cjs
+      - name: Build production web
+        id: web_build
+        if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
+        run: npm --prefix web run build
+
+      - name: Require completed web regression checks
+        id: web_gate
+        env:
+          WEB_RESULTS: ${{ format('{0} {1} {2}', steps.backend.outcome, steps.browser.outcome, steps.web_build.outcome) }}
+        run: |
+          if [[ "$WEB_RESULTS" != 'success success success' ]]; then
+            echo 'A required web regression check did not complete successfully.' >&2
+            exit 1
+          fi
+          echo 'passed=true' >> "$GITHUB_OUTPUT"
+
+  sign:
+    concurrency: habitline-production-signing
+    if: inputs.signed_release || inputs.verify_production_credentials
+    needs: [build, web-regressions]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BUILD_TOOLS: 34.0.0
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    environment: android-release
+    steps:
+      - name: Require regression approval before signing
+        if: inputs.signed_release
+        env:
+          ANDROID_PASSED: ${{ needs.build.outputs.regression_passed }}
+          WEB_PASSED: ${{ needs.web-regressions.outputs.regression_passed }}
+        run: |
+          if [[ "$ANDROID_PASSED" != true || "$WEB_PASSED" != true ]]; then
+            echo 'Production signing requires successful Android and web regression checks.' >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            android
+            docs
+            server
+            shared
+            tests/fixtures
+
+      - name: Verify checkout matches the workflow SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Prepare Production build and signing tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' "build-tools;$BUILD_TOOLS" 'platform-tools'
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: inputs.signed_release
+        with:
+          node-version: '22'
+      - name: Install locked pairing fixture dependencies
+        if: inputs.signed_release
+        run: npm ci --omit=dev
+
+      - name: Build unsigned Production candidate on the signing runner
+        run: |
+          android/gradlew -p android --no-daemon -PunsignedCandidate=true --stacktrace :app:assembleRelease
+          mkdir candidate
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk candidate/current.apk
+
+      - name: Sign and verify release APK
+        id: signed
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
+          EXPECTED_CODE: ${{ needs.build.outputs.code }}
+          GH_TOKEN: ${{ secrets.SIGNING_AUDIT_READ_TOKEN || github.token }}
+        run: python3 android/ci/sign_apk.py production ${{ inputs.verify_production_credentials && '--probe' || '' }}
+
+      - name: Validate both signed Production upgrades on separate API 34 emulators
+        id: production_upgrade
+        if: steps.signed.outputs.signed_apk == 'true'
+        env:
+          RELEASE_UPDATE_PACKAGE: com.habitline
+          RELEASE_UPDATE_CURRENT_CODE: ${{ needs.build.outputs.code }}
+        run: bash android/ci/emulator-smoke.sh --production-upgrades
+
+      - name: Verify checksum of the tested Production APK
+        id: production_checksum
+        if: steps.production_upgrade.outcome == 'success'
+        run: |
+          digest=$(python3 -c 'import json; print(json.load(open("release/evidence.json"))["apkSHA256"])')
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  release/current.apk\n' "$digest" | sha256sum --check
+
+      - name: Preserve public signing evidence
+        if: success() && steps.production_checksum.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: production-signing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/evidence.json
+          if-no-files-found: error
+
+      - name: Publish approved APK
+        if: success() && inputs.signed_release && steps.signed.outputs.publish == 'true' && steps.production_upgrade.outcome == 'success' && steps.production_checksum.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habitline-production-${{ needs.build.outputs.version }}-code${{ needs.build.outputs.code }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/current.apk
+          if-no-files-found: error
+
+  sign-preview2:
+    concurrency: habitline-preview2-signing
+    if: inputs.signed_preview2 && !inputs.signed_release && github.ref == 'refs/heads/habitline_checkpointBranch'
+    needs: [build, web-regressions]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    environment: android-preview2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            android/ci
+            docs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unsigned-candidate-${{ needs.build.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidate
+
+      - name: Prepare signing tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0"'
+
+      - name: Sign and verify release APK
+        id: signed
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PREVIEW2_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.PREVIEW2_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PREVIEW2_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.PREVIEW2_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.PREVIEW2_SIGNING_CERT_SHA256 }}
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
+          EXPECTED_CODE: ${{ needs.build.outputs.code }}
+          GH_TOKEN: ${{ secrets.SIGNING_AUDIT_READ_TOKEN || github.token }}
+        run: python3 android/ci/sign_apk.py preview2
+
+      - name: Verify Preview 2 update on the disposable API 34 emulator
+        if: steps.signed.outputs.previous_code != ''
+        env:
+          RELEASE_UPDATE_PACKAGE: com.habitline.preview2
+          RELEASE_UPDATE_PREVIOUS_CODE: ${{ steps.signed.outputs.previous_code }}
+          RELEASE_UPDATE_CURRENT_CODE: ${{ needs.build.outputs.code }}
+        run: bash android/ci/emulator-smoke.sh
+
+      - name: Preserve public signing evidence
+        if: success() && !inputs.verify_production_credentials
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: preview2-signing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/evidence.json
+          if-no-files-found: error
+
+      - name: Publish approved APK
+        if: success() && steps.signed.outputs.publish == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habitline-preview2-${{ needs.build.outputs.version }}-code${{ needs.build.outputs.code }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/current.apk
+          if-no-files-found: error

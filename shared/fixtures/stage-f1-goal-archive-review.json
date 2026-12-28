@@ -1,0 +1,15 @@
+{
+  "description": "An already recorded completion lies after the habit archive boundary but inside the goal window. This fixture records existing divergence pending separate approval.",
+  "habit": "10000000-0000-4000-8000-000000000001",
+  "walk": "10000000-0000-4000-8000-000000000002",
+  "goal": "10000000-0000-4000-8000-000000000041",
+  "start": "2026-01-01",
+  "archivedOn": "2026-01-03",
+  "day": "2026-01-04",
+  "today": "2026-01-05",
+  "target": 1,
+  "expected": {
+    "laptop": 1,
+    "android": 0
+  }
+}
