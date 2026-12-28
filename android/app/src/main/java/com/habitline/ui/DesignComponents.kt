@@ -222,7 +222,7 @@ internal fun Context.makeEqualKpiGrid(tiles: List<MaterialCardView>, gapDp: Int 
     tiles.chunked(columns).forEachIndexed { rowIndex, rowTiles ->
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            baselineAligned = false
+            setBaselineAligned(false)
         }
         rowTiles.forEachIndexed { colIndex, tile ->
             val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {

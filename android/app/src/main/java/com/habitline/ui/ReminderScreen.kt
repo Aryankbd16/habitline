@@ -83,7 +83,7 @@ internal fun MainActivity.reminderScreen(): ScreenRenderer {
                 setOnClickListener { pick(slot) }
             }
             row.addView(timeBtn, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                if (values.size > 1) marginEnd = dp(8)
+                if (values.size > 1) marginEnd = row.dp(8)
             })
             if (values.size > 1) {
                 val removeBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
@@ -98,7 +98,7 @@ internal fun MainActivity.reminderScreen(): ScreenRenderer {
                 }
                 row.addView(removeBtn, LinearLayout.LayoutParams(-2, -2))
             }
-            binding.timeRows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            binding.timeRows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = row.dp(8) })
         }
         binding.addTime.isEnabled = values.size < 10
         binding.addTime.setOnClickListener { pick(null) }

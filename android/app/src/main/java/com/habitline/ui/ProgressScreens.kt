@@ -154,7 +154,7 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
                 )
                 setTextColor(activity.getColor(if (isSelected) R.color.app_on_primary else R.color.app_muted))
                 setTypeface(typeface, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
-                isSelected = isSelected
+                this.isSelected = isSelected
                 setOnClickListener {
                     if (period != range) {
                         model.reportPeriod = period
