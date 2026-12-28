@@ -116,8 +116,17 @@ const personalizationOut = (value) => {
   }
 }
 let readPortableHabit
-const habitOut = (row) => row && ({ id: row.id, userId: row.user_id, name: row.name, description: row.description, category: row.category, icon: row.icon, type: row.type, frequency: json(row.frequency, { type: 'daily' }), startDate: row.start_date, points: row.points, priority: row.priority, reminderTime: row.reminder_time, isArchived: Boolean(row.is_archived), createdAt: row.created_at, firstEffectiveOn: json(readPortableHabit?.get(row.user_id, row.id)?.value, {})?.firstEffectiveOn ?? null, scheduleHistory: json(row.schedule_history, []), xpValue: row.xp_value ?? 10 })
-const completionOut = (row) => row && ({ id: row.id, userId: row.user_id, habitId: row.habit_id, date: row.date, completedAt: row.completed_at, pointsEarned: row.points_earned })
+const habitMetadata = (owner, habitId) => json(readPortableHabit?.get(owner, habitId)?.value, {}) ?? {}
+const habitOut = (row) => {
+  if (!row) return row
+  const { firstEffectiveOn = null, evolution } = habitMetadata(row.user_id, row.id)
+  return { id: row.id, userId: row.user_id, name: row.name, description: row.description, category: row.category, icon: row.icon, type: row.type, frequency: json(row.frequency, { type: 'daily' }), startDate: row.start_date, points: row.points, priority: row.priority, reminderTime: row.reminder_time, isArchived: Boolean(row.is_archived), createdAt: row.created_at, firstEffectiveOn, scheduleHistory: json(row.schedule_history, []), xpValue: row.xp_value ?? 10, ...(evolution && { evolution }) }
+}
+const completionOut = (row) => {
+  if (!row) return row
+  const targetVersion = json(row.target_version, null)
+  return { id: row.id, userId: row.user_id, habitId: row.habit_id, date: row.date, completedAt: row.completed_at, pointsEarned: row.points_earned, ...(typeof targetVersion === 'string' && { targetVersion }) }
+}
 const relationshipOut = (row) => row && ({ id: row.id, userId: row.user_id, habitId: row.habit_id, relatedHabitId: row.related_habit_id, relationshipType: row.relationship_type, createdAt: row.created_at })
 const requireUser = (req, res, next) => {
   const token = tokenOf(req)
@@ -195,6 +204,9 @@ const { game, challenges } = db.transaction(() => {
 
 require('./portable-migration.cjs').migratePortableBackup(db)
 readPortableHabit = db.prepare("SELECT value FROM portable_metadata WHERE user_id=? AND type='habit' AND record_id=?")
+const writePortableMetadata = db.prepare(`INSERT INTO portable_metadata (user_id,type,record_id,value) VALUES (?,?,?,?)
+  ON CONFLICT(user_id,type,record_id) DO UPDATE SET value=excluded.value`)
+const { validEvolution } = require('./portable-archive.cjs')
 const backup = require('./portable-backup.cjs').installPortableBackup(trackerRoutes, db, requireUser, Number(process.env.HABITLINE_XP_LEVEL_STEP ?? 100))
 require('./pairing-store.cjs').pairingStore(db)
 sync = require('./sync-store.cjs').syncStore(db, { apply: require('./sync-domain.cjs').syncDomain(db, backup) })
@@ -249,8 +261,60 @@ trackerRoutes.post('/api/habits', requireUser, (req, res) => {
   if (!object(req.body?.habit)) throw invalid('Habit details are required.')
   const habit = validateHabit({ ...habitDefaults, startDate: localToday(req.body.timeZone), ...req.body.habit, isArchived: false })
   const habitId = id()
-  saveNewHabit(habitId, req.userId, habit)
+  const initial = req.body.initialTarget
+  let evolution
+  if (initial !== undefined) {
+    evolution = [targetVersion(habitId, habit.startDate, habit.name, initial)]
+    validateEvolution(evolution)
+  }
+  db.transaction(() => {
+    saveNewHabit(habitId, req.userId, habit)
+    if (evolution) writePortableMetadata.run(req.userId, 'habit', habitId, JSON.stringify({ evolution }))
+  })()
   res.status(201).json({ habit: habitOut(findHabit.get(habitId)) })
+})
+function targetVersion(versionId, from, name, input) {
+  const trimmed = (value) => typeof value === 'string' ? value.trim() : value
+  return { id: versionId, from, name: trimmed(name), quantity: trimmed(input?.quantity), unit: trimmed(input?.unit), note: trimmed(input?.note ?? '') }
+}
+
+function validateEvolution(versions) {
+  if (!validEvolution(versions)) throw invalid('Enter a valid date, name, measurement unit and positive quantity with up to three decimal places. A habit can have up to 100 targets.')
+}
+
+const completionRows = `SELECT c.*, m.value AS target_version FROM completions c
+  LEFT JOIN portable_metadata m ON m.user_id=c.user_id AND m.type='completion-target' AND m.record_id=c.id`
+const markedSince = db.prepare(completionRows + ' WHERE c.user_id=? AND c.habit_id=? AND c.date>=? AND m.value IS NOT NULL LIMIT 1')
+const appendTarget = db.transaction((owner, habitId, today, input) => {
+  const row = findOwnedHabit.get(habitId, owner)
+  if (!row) throw Object.assign(new Error('Habit not found.'), { status: 404 })
+  if (row.is_archived) throw invalid('Restore this habit before recording a new target.')
+  const metadata = habitMetadata(owner, row.id)
+  const versions = metadata.evolution ?? []
+  const previous = versions.at(-1)
+  if (input.expectedVersion !== (previous?.id ?? null)) {
+    throw Object.assign(new Error('The target changed. Refresh and review it again.'), { status: 409 })
+  }
+  if (!validDate(input.from) || input.from < row.start_date || input.from > today || (previous && input.from <= previous.from)) {
+    throw invalid('Choose a date on or after the habit start, after the previous target, and no later than today.')
+  }
+  if (markedSince.get(owner, row.id, input.from)) {
+    throw invalid('Choose a date after the last completion at the previous target.')
+  }
+  const version = targetVersion(id(), input.from, previous ? input.name : row.name, input)
+  const evolution = [...versions, version]
+  validateEvolution(evolution)
+  if (previous && previous.unit === version.unit && Number(previous.quantity) === Number(version.quantity)) {
+    throw invalid('Choose a different target.')
+  }
+  writePortableMetadata.run(owner, 'habit', row.id, JSON.stringify({ ...metadata, evolution }))
+  if (version.name !== row.name) db.prepare('UPDATE habits SET name=? WHERE user_id=? AND id=?').run(version.name, owner, row.id)
+  return habitOut(findOwnedHabit.get(row.id, owner))
+})
+trackerRoutes.post('/api/habits/:habitId/targets', requireUser, (req, res) => {
+  if (!object(req.body?.target)) throw invalid('Target details are required.')
+  const habit = appendTarget.immediate(req.userId, req.params.habitId, localToday(req.body.timeZone), req.body.target)
+  res.status(201).json({ habit })
 })
 trackerRoutes.patch('/api/habits/:habitId', requireUser, (req, res) => {
   const row = findOwnedHabit.get(req.params.habitId, req.userId)
@@ -279,45 +343,46 @@ trackerRoutes.delete('/api/habits/:habitId', requireUser, (req, res) => {
   db.transaction(() => { game.remove(req.userId, req.params.habitId); db.prepare('DELETE FROM completions WHERE habit_id = ? AND user_id = ?').run(req.params.habitId, req.userId); db.prepare('DELETE FROM habit_relationships WHERE user_id = ? AND (habit_id = ? OR related_habit_id = ?)').run(req.userId, req.params.habitId, req.params.habitId); db.prepare('DELETE FROM habits WHERE id = ? AND user_id = ?').run(req.params.habitId, req.userId) })()
   res.status(204).end()
 })
-app.get('/api/completions', requireUser, (req, res) => res.json({ completions: db.prepare('SELECT * FROM completions WHERE user_id = ? ORDER BY date').all(req.userId).map(completionOut) }))
+const listCompletions = db.prepare(completionRows + ' WHERE c.user_id=? ORDER BY c.date')
+const findCompletion = db.prepare(completionRows + ' WHERE c.user_id=? AND c.habit_id=? AND c.date=?')
+const deleteCompletion = db.prepare('DELETE FROM completions WHERE user_id=? AND habit_id=? AND date=?')
+app.get('/api/completions', requireUser, (req, res) => res.json({ completions: listCompletions.all(req.userId).map(completionOut) }))
 const insertCompletion = db.prepare('INSERT INTO completions (id, user_id, habit_id, date, completed_at, points_earned) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(habit_id, date) DO NOTHING')
+const writeCompletion = db.transaction((owner, habitId, date, completed) => {
+  const row = findOwnedHabit.get(habitId, owner)
+  if (!row) return null
+  if (!completed) {
+    const prior = findCompletion.get(owner, habitId, date)
+    if (prior) game.reverse(owner, prior.id)
+    deleteCompletion.run(owner, habitId, date)
+    return { completed, completion: null, awards: [] }
+  }
+  const habit = habitOut(row)
+  const schedule = habit.scheduleHistory.find((item) => date < item.until) || habit
+  const { frequency } = schedule
+  if ((habit.firstEffectiveOn && date < habit.firstEffectiveOn) || schedule.isArchived || date < schedule.startDate || (frequency.type === 'weekly' && frequency.days?.length && !frequency.days.includes(new Date(date).getUTCDay()))) {
+    throw invalid('This habit is not scheduled for that day.')
+  }
+  const completionId = id()
+  const result = insertCompletion.run(completionId, owner, habitId, date, new Date().toISOString(), schedule.points ?? habit.points)
+  let awards = []
+  if (result.changes) {
+    const target = habit.evolution?.findLast(version => version.from <= date)
+    if (target) writePortableMetadata.run(owner, 'completion-target', completionId, JSON.stringify(target.id))
+    const last = db.prepare('SELECT COALESCE(MAX(rowid),0) AS rowid FROM milestones').get().rowid
+    progress.syncHabit(owner, row, date)
+    game.mark(owner, row, completionId, date)
+    challenges.sync(owner, date)
+    awards = db.prepare('SELECT title,description FROM milestones WHERE user_id=? AND rowid>? ORDER BY rowid').all(owner,last)
+  }
+  return { completed, completion: completionOut(findCompletion.get(owner, habitId, date)), awards }
+})
 trackerRoutes.put('/api/completions', requireUser, (req, res) => {
   const { habitId, date, completed } = req.body || {}
   if (!str(habitId, 120) || date !== localToday(req.body?.timeZone) || typeof completed !== 'boolean') throw invalid("Specify a habit, today's date and completion status.")
-  const row = findOwnedHabit.get(habitId, req.userId)
-  if (!row) return res.status(404).json({ error: 'Habit not found.' })
-  let awards = []
-  if (!completed) {
-    db.transaction(() => {
-      const prior = db.prepare('SELECT id FROM completions WHERE user_id=? AND habit_id=? AND date=?').get(req.userId, habitId, date)
-      if (prior) game.reverse(req.userId, prior.id)
-      db.prepare('DELETE FROM completions WHERE user_id = ? AND habit_id = ? AND date = ?').run(req.userId, habitId, date)
-    })()
-  } else {
-    const habit = habitOut(row)
-    const schedule = habit.scheduleHistory.find((item) => date < item.until) || habit
-    const { frequency } = schedule
-    if ((habit.firstEffectiveOn && date < habit.firstEffectiveOn) || schedule.isArchived || date < schedule.startDate || (frequency.type === 'weekly' && frequency.days?.length && !frequency.days.includes(new Date(date).getUTCDay()))) {
-      throw invalid('This habit is not scheduled for that day.')
-    }
-    db.transaction(() => {
-      const completionId = id()
-      const result = insertCompletion.run(completionId, req.userId, habitId, date, new Date().toISOString(), schedule.points ?? habit.points)
-      if (result.changes) {
-        const versions = JSON.parse(readPortableHabit.get(req.userId, habitId)?.value ?? '{}').evolution
-        const target = versions?.filter(version => version.from <= date).at(-1)
-        if (target) db.prepare('INSERT INTO portable_metadata (user_id,type,record_id,value) VALUES (?,?,?,?)')
-          .run(req.userId, 'completion-target', completionId, JSON.stringify(target.id))
-        const last = db.prepare('SELECT COALESCE(MAX(rowid),0) AS rowid FROM milestones').get().rowid
-        progress.syncHabit(req.userId, row, date)
-        game.mark(req.userId, row, completionId, date)
-        challenges.sync(req.userId, date)
-        awards = db.prepare('SELECT title,description FROM milestones WHERE user_id=? AND rowid>? ORDER BY rowid').all(req.userId,last)
-      }
-    })()
-  }
-  const completion = completed ? completionOut(db.prepare('SELECT * FROM completions WHERE user_id = ? AND habit_id = ? AND date = ?').get(req.userId, habitId, date)) : null
-  res.json({ completed, completion, awards })
+  const result = writeCompletion.immediate(req.userId, habitId, date, completed)
+  if (!result) return res.status(404).json({ error: 'Habit not found.' })
+  res.json(result)
 })
 app.get('/api/habit-relationships', requireUser, (req, res) => res.json({ relationships: db.prepare('SELECT * FROM habit_relationships WHERE user_id = ? ORDER BY created_at').all(req.userId).map(relationshipOut) }))
 trackerRoutes.post('/api/habit-relationships', requireUser, (req, res) => {

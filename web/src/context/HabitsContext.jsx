@@ -61,6 +61,11 @@ function AccountHabits({ userId, children }) {
     [reload]
   )
 
+  const appendHabitTarget = useCallback(async (habitId, target) => {
+    await habitService.appendHabitTarget(habitId, target)
+    await reload()
+  }, [reload])
+
   const deleteHabit = useCallback(
     async (habitId) => {
       await habitService.deleteHabitPermanently(habitId)
@@ -102,6 +107,7 @@ function AccountHabits({ userId, children }) {
     loading,
     addHabit,
     editHabit,
+    appendHabitTarget,
     deleteHabit,
     setCompletion,
     awards,

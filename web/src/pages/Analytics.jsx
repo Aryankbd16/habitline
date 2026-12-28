@@ -8,6 +8,7 @@ import { calendarPeriod, comparisonDates, createProgress } from '../lib/progress
 import { buildInsights } from '../lib/insights'
 import { dashboardConfig, sectionRank } from '../lib/personalization'
 import ContributionGrid from '../components/ContributionGrid'
+import HabitTargetHistory from '../components/HabitTargetHistory'
 import { Activity } from 'lucide-react'
 
 const panel = 'rounded-3xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 sm:p-7 shadow-xs'
@@ -149,6 +150,8 @@ export default function Analytics() {
           </div>
         )}
       </div>
+
+      {selected && <HabitTargetHistory key={selected.id} habit={selected} completions={completions} today={today} />}
 
       {/* Progress Summary Section */}
       <section className={panel} aria-label="Progress summary">

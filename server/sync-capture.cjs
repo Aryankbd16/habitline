@@ -41,7 +41,8 @@ function trackedRoutes(app, db, getSync, getBackup) {
       let response
       res.end = (...args) => { response = args; return res }
       try {
-        const habitId = method === 'patch' && path === '/api/habits/:habitId' ? req.params.habitId : undefined
+        const habitId = (path === '/api/habits/:habitId' && method === 'patch') || path === '/api/habits/:habitId/targets'
+          ? req.params.habitId : undefined
         captureTrackerWrite(db, sync, backup, req.userId, () => handler(req, res), habitId)
       } catch (error) {
         if (response) {
