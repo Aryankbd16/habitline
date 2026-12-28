@@ -24,6 +24,8 @@ import com.habitline.data.DAILY_MASK
 import com.habitline.data.DayProgress
 import com.habitline.data.HABIT_LINK_TYPES
 import com.habitline.data.HabitInput
+import com.habitline.data.FrequencyPeriod
+import com.habitline.data.FrequencyProgress
 import com.habitline.data.LocalHabit
 import com.habitline.data.TargetProgressCalculator
 import com.habitline.data.TrackerSnapshot
@@ -51,6 +53,18 @@ internal fun LocalDate.display(style: FormatStyle = FormatStyle.MEDIUM): String 
     format(DateTimeFormatter.ofLocalizedDate(style))
 
 private fun LocalHabit.categoryLabel() = category.ifBlank { "General" }
+
+internal fun android.content.Context.frequencyLabel(progress: FrequencyProgress): String = getString(
+    if (progress.target.period == FrequencyPeriod.WEEK) R.string.frequency_week_progress else R.string.frequency_month_progress,
+    progress.completed, progress.target.count
+)
+
+private fun MainActivity.frequencyDetails(progress: FrequencyProgress): String {
+    val count = getString(R.string.frequency_remaining, frequencyLabel(progress), progress.remaining, progress.percent)
+    val status = if (progress.achieved) getString(R.string.frequency_achieved)
+    else resources.getQuantityString(R.plurals.frequency_days_left, progress.daysRemaining, progress.daysRemaining)
+    return getString(R.string.meta_pair, count, status)
+}
 
 private fun MainActivity.scheduleLabel(mask: Int?): String = when (mask) {
     DAILY_MASK -> getString(R.string.daily)
@@ -130,7 +144,7 @@ internal fun MainActivity.dashboardScreen(): ScreenRenderer {
             binding.emptyCard.isVisible = state.habits.isEmpty()
             binding.emptyState.setText(R.string.no_habits_dashboard)
 
-            val scheduledToday = today.occurrences.filter { it.scheduled }
+            val scheduledToday = today.occurrences.filter { it.eligible }
                 .sortedBy { HabitInput.priorities.indexOf(it.habit.priority) }
             binding.todaysCountPill.text = scheduledToday.size.toString()
 
@@ -138,13 +152,15 @@ internal fun MainActivity.dashboardScreen(): ScreenRenderer {
             buttons = scheduledToday.map { occurrence ->
                 val habit = occurrence.habit
                 val schedule = state.schedule(habit.id, state.today)
+                val frequency = state.frequencyProgress(habit.id)
                 val row = HabitRow(
                     habit = habit,
-                    subtitle = habit.categoryLabel(),
+                    subtitle = frequency?.let { frequencyDetails(it) } ?: habit.categoryLabel(),
                     done = occurrence.completion != null,
                     points = schedule?.points,
                     xpValue = habit.xpValue,
-                    streak = state.streak(habit.id)
+                    streak = state.streak(habit.id),
+                    wrapSubtitle = frequency != null
                 )
                 addHabitRow(binding.habitRows, row, state.today).checkButton
             }
@@ -239,12 +255,15 @@ internal fun MainActivity.habitsScreen(): ScreenRenderer {
 
         val rows = state.habits.filter { (state.latestSchedule(it.id)?.archived == true) == archived }.map {
             val schedule = state.latestSchedule(it.id)
+            val frequency = state.frequencyProgress(it.id)
             HabitRow(
                 habit = it,
-                subtitle = getString(R.string.meta_pair, it.categoryLabel(), scheduleLabel(schedule?.weekdayMask)),
+                subtitle = if (frequency == null) getString(R.string.meta_pair, it.categoryLabel(), scheduleLabel(schedule?.weekdayMask))
+                    else getString(R.string.meta_pair, frequencyDetails(frequency), it.categoryLabel()),
                 points = schedule?.points,
                 xpValue = it.xpValue,
-                streak = if (archived) 0 else state.streak(it.id)
+                streak = if (archived) 0 else state.streak(it.id),
+                wrapSubtitle = frequency != null
             )
         }
         binding.habitsEmptyCard.isVisible = rows.isEmpty()
@@ -301,7 +320,8 @@ internal fun MainActivity.detailScreen(id: String): ScreenRenderer {
         binding.upgradeHabit.setOnClickListener { showUpgrade(habit, state) }
         binding.detailDescription.text = habit.description
         binding.detailDescription.isVisible = habit.description.isNotBlank()
-        binding.detailSchedule.text = scheduleLabel(schedule.weekdayMask)
+        binding.detailSchedule.text = state.frequencyProgress(id)?.let { frequencyDetails(it) }
+            ?: scheduleLabel(schedule.weekdayMask)
         binding.detailStart.text = getString(R.string.start_date, LocalDate.parse(schedule.startDate).display())
         val points = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 340 }.format(schedule.points)
         binding.detailPoints.text = getString(R.string.points_and_xp_display, points, habit.xpValue)
@@ -437,6 +457,7 @@ internal fun MainActivity.calendarScreen(): ScreenRenderer {
             val status = when {
                 done && !occurrence.scheduled -> R.string.recorded_completion
                 done -> R.string.complete_status
+                !occurrence.scheduled -> R.string.widget_calendar_flexible
                 selected < state.today -> R.string.missed_status
                 else -> R.string.scheduled_status
             }
@@ -445,7 +466,7 @@ internal fun MainActivity.calendarScreen(): ScreenRenderer {
             val row = HabitRow(
                 habit = occurrence.completion?.let { habit.copy(name = habit.historyLabel(it)) } ?: habit,
                 subtitle = getString(R.string.meta_pair, habit.categoryLabel(), getString(status)),
-                done = if (selected == state.today) done else null,
+                done = if (selected == state.today && (done || occurrence.eligible)) done else null,
                 points = occurrence.completion?.pointsEarned ?: schedule?.points
             )
             addHabitRow(binding.calendarRows, row, selected).checkButton.also { it.isEnabled = !busy }
@@ -535,7 +556,8 @@ private data class HabitRow(
     val done: Boolean? = null,
     val points: Double? = null,
     val xpValue: Int = 0,
-    val streak: Int = 0
+    val streak: Int = 0,
+    val wrapSubtitle: Boolean = false
 )
 
 private fun MainActivity.addHabitRow(parent: LinearLayout, row: HabitRow, date: LocalDate): ItemHabitBinding {
@@ -557,6 +579,7 @@ private fun ItemHabitBinding.bindRow(row: HabitRow, open: (String) -> Unit) {
     val isDone = row.done == true
     habitName.text = context.getString(R.string.habit_row, row.habit.icon, row.habit.name)
     habitName.alpha = if (isDone) 0.85f else 1f
+    habitMeta.maxLines = if (row.wrapSubtitle) 4 else 1
     habitMeta.text = row.subtitle
     habitDetail.setOnClickListener { open(row.habit.id) }
 

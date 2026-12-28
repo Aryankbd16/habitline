@@ -1,0 +1,29 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/individual_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_focus_background"
+    android:gravity="center_vertical"
+    android:paddingStart="8dp"
+    android:paddingEnd="4dp"
+    android:orientation="horizontal">
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:orientation="vertical">
+        <TextView android:id="@+id/focus_name" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+            android:text="@string/widget_select_habit" android:textColor="@color/app_text"
+            android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:id="@+id/focus_details" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+            android:textColor="@color/app_text" android:textSize="11sp" android:visibility="gone" />
+        <TextView android:id="@+id/individual_status" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+            android:textColor="@color/app_text" android:textSize="12sp" />
+    </LinearLayout>
+    <ImageView android:id="@+id/individual_check" android:layout_width="40dp"
+        android:layout_height="48dp" android:padding="6dp" android:scaleType="centerInside"
+        android:contentDescription="@string/widget_today_mark" android:visibility="gone" />
+    <ImageView android:id="@+id/individual_settings" android:layout_width="28dp"
+        android:layout_height="48dp" android:scaleType="centerInside"
+        android:contentDescription="@string/widget_config_title" android:src="@drawable/ic_widget_settings" />
+</LinearLayout>

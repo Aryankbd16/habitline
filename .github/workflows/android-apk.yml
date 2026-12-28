@@ -90,7 +90,7 @@ jobs:
           if [[ "${{ inputs.signed_release }}" == true || "${{ inputs.verify_production_credentials }}" == true || "${{ inputs.signed_preview2 }}" == true ]]; then
             [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ && "$REVIEWED_SHA" == "$GITHUB_SHA" ]]
           fi
-          python3 -B android/ci/test_sign_apk.py
+          python3 -B -m unittest discover -s android/ci -p 'test_*.py'
           if [[ "${{ inputs.verify_production_credentials }}" == true ]]; then
             [[ "$GITHUB_REF" == refs/heads/habitline_checkpointBranch && "${{ inputs.signed_preview2 }}" != true && "${{ inputs.signed_release }}" != true ]]
           elif [[ "${{ inputs.signed_preview2 }}" == true ]]; then
@@ -367,7 +367,7 @@ jobs:
     if: inputs.signed_release || inputs.verify_production_credentials
     needs: [build, web-regressions]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       BUILD_TOOLS: 34.0.0
     permissions:
@@ -433,15 +433,13 @@ jobs:
           GH_TOKEN: ${{ secrets.SIGNING_AUDIT_READ_TOKEN || github.token }}
         run: python3 android/ci/sign_apk.py production ${{ inputs.verify_production_credentials && '--probe' || '' }}
 
-      - name: Test signed production installation or update on an isolated API 34 emulator
+      - name: Validate both signed Production upgrades on separate API 34 emulators
         id: production_upgrade
         if: steps.signed.outputs.signed_apk == 'true'
         env:
-          HABITLINE_PRODUCTION_UPGRADE: 'true'
           RELEASE_UPDATE_PACKAGE: com.habitline
-          RELEASE_UPDATE_PREVIOUS_CODE: ${{ steps.signed.outputs.previous_code }}
           RELEASE_UPDATE_CURRENT_CODE: ${{ needs.build.outputs.code }}
-        run: bash android/ci/emulator-smoke.sh
+        run: bash android/ci/emulator-smoke.sh --production-upgrades
 
       - name: Verify checksum of the tested Production APK
         id: production_checksum

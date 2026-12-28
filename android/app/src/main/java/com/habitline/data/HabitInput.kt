@@ -15,7 +15,8 @@ data class HabitInput(
     val weekdayMask: Int = DAILY_MASK,
     val points: Double = 10.0,
     val xpValue: Int = 10,
-    val quantity: String = "", val unit: String = ""
+    val quantity: String = "", val unit: String = "",
+    val frequency: FrequencyTarget? = null
 ) {
     fun initialVersion(id: String): TargetVersion? {
         if (quantity.isBlank() && unit.isBlank()) return null
@@ -35,6 +36,7 @@ data class HabitInput(
         require(it.icon.length <= 24 || it.icon == existing?.icon) { "Keep the icon within 24 characters." }
         require(it.priority in priorities) { "Choose a valid priority." }
         require(it.weekdayMask in 1..DAILY_MASK) { "Select at least one weekday." }
+        require(it.frequency == null || it.weekdayMask == DAILY_MASK) { "Flexible habits can be completed on any day." }
         require(it.xpValue in 0..100) { "Choose a whole-number XP reward from 0 to 100." }
         require(it.startDate.year in 1..9999) { "Choose a valid start date." }
         require(it.points in 0.0..1_000_000.0 || it.points == revision?.points) { "Enter points between 0 and 1,000,000." }
@@ -45,7 +47,7 @@ data class HabitInput(
         val categories = listOf(
             "General", "Study", "Coding", "Projects", "Fitness", "Health", "Sleep", "Nutrition",
             "Reading", "Finance", "Productivity", "Career", "Personal", "DSA", "Clinical Preparation",
-            "Revision", "Other"
+            "Revision", "Other", "Music", "Art", "Co-curricular", "Self-discipline"
         )
     }
 }

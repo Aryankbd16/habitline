@@ -17,6 +17,7 @@ import androidx.work.workDataOf
 import com.habitline.data.HabitRepository
 import com.habitline.data.nextReminderAt
 import com.habitline.widget.HabitWidgetProvider
+import com.habitline.widget.FocusWidgets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -168,7 +169,9 @@ class NativeTimerWorker(context: Context, parameters: WorkerParameters) : Corout
         val ticket = inputData.getString(NativeWork.URI)?.let(Uri::parse)?.let(NativeIntents::readReminder)
         if (ticket != null) {
             val notifications = ReminderNotifications(context)
-            HabitRepository(context).deliverReminder(ticket) { notifications.publish(it, ticket) }
+            HabitRepository(context).deliverSmartReminder(ticket) { habit, message ->
+                notifications.publish(habit, ticket, message)
+            }
         }
         NativeWork.request(context, finished = id.toString()).result.get(15, TimeUnit.SECONDS)
     }
@@ -187,8 +190,14 @@ class NativeActionWorker(context: Context, parameters: WorkerParameters) : Corou
         val repository = HabitRepository(context)
         val mark = NativeIntents.readWidgetMark(uri)
         val ticket = NativeIntents.readReminder(uri)
-        if (mark != null && mark.widget in HabitWidgetProvider.ids(context)) {
-            repository.completeFromWidget(mark, HabitWidgetProvider.rowLimit(context, mark.widget))
+        if (mark != null) {
+            if (mark.individual && FocusWidgets.instances(context)[mark.widget] == "habit") {
+                repository.completeFromIndividualWidget(mark) {
+                    FocusWidgets.preferences(context).getString(mark.widget.toString(), null)
+                }
+            } else if (!mark.individual && mark.widget in HabitWidgetProvider.ids(context)) {
+                repository.completeFromWidget(mark, HabitWidgetProvider.rowLimit(context, mark.widget))
+            }
         }
         if (ticket != null) {
             repository.completeFromReminder(ticket)

@@ -11,7 +11,9 @@ class ToggleCompletionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
         val mark = NativeIntents.readWidgetMark(intent.data) ?: return
-        if (mark.widget !in HabitWidgetProvider.ids(context)) return
+        val registered = if (mark.individual) FocusWidgets.instances(context)[mark.widget] == "habit"
+            else mark.widget in HabitWidgetProvider.ids(context)
+        if (!registered) return
         val uri = requireNotNull(intent.data)
         persistNative { NativeWork.action(context, uri) }
     }

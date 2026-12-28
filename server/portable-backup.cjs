@@ -5,8 +5,12 @@ const { portableWorkspace } = require('./portable-work.cjs')
 
 const MIME = 'application/vnd.habitline.backup+zip'
 const sortable = (values) => [...values].sort()
-const frequency = (revision) => revision.frequency === 'daily' ? { type: 'daily' } : {
-  type: 'weekly', days: Array.from({ length: 7 }, (_, day) => day).filter(day => revision.days & (1 << day)),
+const frequency = (revision) => {
+  if (revision.frequency === 'weekly_count' || revision.frequency === 'monthly_count') {
+    return { type: revision.frequency, target: revision.target }
+  }
+  if (revision.frequency === 'daily') return { type: 'daily' }
+  return { type: 'weekly', days: Array.from({ length: 7 }, (_, day) => day).filter(day => revision.days & (1 << day)) }
 }
 const stableRevision = (habit, from) => {
   const value = hash(JSON.stringify(['schedule', habit, from]))
@@ -78,13 +82,15 @@ function portableBackup(db, xpStep = 100, checkpoint = () => {}) {
     const revisions = [...history, current].map((entry, i) => {
       const from = i === 0 ? extra.firstEffectiveOn ?? null : history[i-1].until
       const daily = entry.frequency?.type === 'daily'
-      if (!daily && (entry.frequency?.type !== 'weekly' || !Array.isArray(entry.frequency.days) ||
+      const flexible = ['weekly_count', 'monthly_count'].includes(entry.frequency?.type)
+      if (!daily && !flexible && (entry.frequency?.type !== 'weekly' || !Array.isArray(entry.frequency.days) ||
         !entry.frequency.days.length || !entry.frequency.days.every(day => Number.isInteger(day) && day >= 0 && day <= 6))) {
         fail('A saved schedule uses a format this backup cannot preserve.')
       }
       return { id: extra.revisionIds?.[from ?? 'initial'] || stableRevision(h.id, from), from, start: entry.startDate,
-        days: daily ? 127 : entry.frequency.days.reduce((mask, day) => mask | (1 << day), 0),
-        frequency: entry.frequency.type, points: entry.points, archived: entry.isArchived }
+        days: daily || flexible ? 127 : entry.frequency.days.reduce((mask, day) => mask | (1 << day), 0),
+        frequency: entry.frequency.type, points: entry.points, archived: entry.isArchived,
+        ...(flexible ? { target: entry.frequency.target } : {}) }
     })
     return {
       id: h.id, name: h.name, description: h.description, category: h.category, icon: h.icon, priority: h.priority,

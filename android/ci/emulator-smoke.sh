@@ -1,6 +1,51 @@
 #!/usr/bin/env bash
 # Run on the disposable GitHub Linux runner from the checkout root.
 set -euo pipefail
+
+if [[ "${1:-}" == --production-upgrades ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+     "${RELEASE_UPDATE_PACKAGE:-}" == com.habitline && "${RELEASE_UPDATE_CURRENT_CODE:-}" == 11 ]] || {
+    echo 'Production upgrade validation requires hosted API 34 and the reviewed code 11 candidate.' >&2
+    exit 1
+  }
+  candidate_digest=$(python3 -c 'import json; print(json.load(open("release/evidence.json"))["apkSHA256"])')
+  [[ "$candidate_digest" =~ ^[a-f0-9]{64}$ ]]
+  printf '%s  release/current.apk\n' "$candidate_digest" | sha256sum --check
+  widget_host=$(mktemp -d "$RUNNER_TEMP/habitline-widget-host.XXXXXX")
+  trap 'rm -rf -- "$widget_host"' EXIT
+  build_tools="$ANDROID_HOME/build-tools/34.0.0"
+  android_jar="$ANDROID_HOME/platforms/android-34/android.jar"
+  fixture_sources=android/ci/upgrade-widget-host
+  javac --release 8 -cp "$android_jar" -d "$widget_host" "$fixture_sources/WidgetHostActivity.java"
+  "$build_tools/d8" --min-api 34 --lib "$android_jar" --output "$widget_host" \
+    "$widget_host/com/habitline/upgradefixture/WidgetHostActivity.class"
+  "$build_tools/aapt2" link -I "$android_jar" --manifest "$fixture_sources/AndroidManifest.xml" \
+    --min-sdk-version 34 --target-sdk-version 34 -o "$widget_host/unsigned.apk"
+  python3 -B -c 'import pathlib, sys, zipfile; p = pathlib.Path(sys.argv[1]); z = zipfile.ZipFile(p / "unsigned.apk", "a"); z.write(p / "classes.dex", "classes.dex"); z.close()' "$widget_host"
+  "$build_tools/zipalign" -f 4 "$widget_host/unsigned.apk" "$widget_host/aligned.apk"
+  keytool -genkeypair -keystore "$widget_host/fixture.p12" -storetype PKCS12 \
+    -storepass android -alias fixture -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=Disposable Widget Fixture'
+  "$build_tools/apksigner" sign --ks "$widget_host/fixture.p12" --ks-pass pass:android \
+    --out "$widget_host/fixture.apk" "$widget_host/aligned.apk"
+  for baseline_code in 9 10; do
+    HABITLINE_EMULATOR_API=34 HABITLINE_PRODUCTION_UPGRADE=true RELEASE_UPDATE_PREVIOUS_CODE="$baseline_code" \
+      HABITLINE_UPGRADE_WIDGET_HOST_APK="$widget_host/fixture.apk" bash "$0"
+    printf '%s  release/current.apk\n' "$candidate_digest" | sha256sum --check
+  done
+  exit 0
+fi
+
+upgrade_suffix=''
+if [[ "${HABITLINE_PRODUCTION_UPGRADE:-}" == true ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ||
+        "${HABITLINE_EMULATOR_API:-}" != 34 || "${RELEASE_UPDATE_PACKAGE:-}" != com.habitline ||
+        "${RELEASE_UPDATE_CURRENT_CODE:-}" != 11 ||
+        ! "${RELEASE_UPDATE_PREVIOUS_CODE:-}" =~ ^(9|10)$ ]]; then
+    echo 'Expected a hosted API 34 Production upgrade from code 9 or 10 to code 11.' >&2
+    exit 1
+  fi
+  upgrade_suffix="-from-$RELEASE_UPDATE_PREVIOUS_CODE"
+fi
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
 api=${HABITLINE_EMULATOR_API:-34}
 case "$api" in
@@ -12,7 +57,7 @@ esac
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 # Hosted images may set separate SDK and emulator preference directories.
 # Write both the AVD registration and disk image to this job's directory.
-export ANDROID_USER_HOME="$RUNNER_TEMP/habitline-android-$api"
+export ANDROID_USER_HOME="$RUNNER_TEMP/habitline-android-$api$upgrade_suffix"
 export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 unset ANDROID_SDK_HOME ANDROID_PREFS_ROOT
@@ -44,13 +89,13 @@ stop_log_writer() {
 
 "$ANDROID_HOME/emulator/emulator" -avd habitline-smoke -port 5554 \
   -camera-back emulated -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
-  > "android/emulator-boot-$api.log" 2>&1 &
+  > "android/emulator-boot-$api$upgrade_suffix.log" 2>&1 &
 emulator_pid=$!
 export ANDROID_SERIAL=emulator-5554
 trap 'stop_log_writer "$emulator_pid"' EXIT
 for ((attempt=0; attempt<90; attempt++)); do
   if ! kill -0 "$emulator_pid" 2>/dev/null; then
-    cat "android/emulator-boot-$api.log" >&2
+    cat "android/emulator-boot-$api$upgrade_suffix.log" >&2
     exit 1
   fi
   if [[ "$(adb get-state 2>/dev/null || true)" == device ]]; then break; fi
@@ -77,16 +122,6 @@ installed_release_code() {
 }
 
 if [[ "${HABITLINE_PRODUCTION_UPGRADE:-}" == true ]]; then
-  if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted || "$api" != 34 ]]; then
-    echo 'The Production upgrade must run on the disposable hosted API 34 emulator.' >&2
-    exit 1
-  fi
-  if [[ "${RELEASE_UPDATE_PACKAGE:-}" != com.habitline ||
-        "${RELEASE_UPDATE_PREVIOUS_CODE:-}" != 9 || "${RELEASE_UPDATE_CURRENT_CODE:-}" != 10 ]]; then
-    echo 'The Production upgrade requires com.habitline code 9 as its baseline and code 10 as its candidate.' >&2
-    exit 1
-  fi
-
   upgrade_fixture=$(mktemp -d "$RUNNER_TEMP/habitline-production-upgrade.XXXXXX")
   upgrade_fixture_pid=''
   upgrade_bridge_added=false
@@ -113,13 +148,23 @@ if [[ "${HABITLINE_PRODUCTION_UPGRADE:-}" == true ]]; then
   adb shell wm density 360
   adb shell settings put secure show_ime_with_hard_keyboard 0
   adb shell settings put system screen_off_timeout 1800000
-  adb install release/previous.apk
-  if [[ "$(installed_release_code)" != "$RELEASE_UPDATE_PREVIOUS_CODE" ]]; then
-    echo 'Installed Production baseline is not version code 9.' >&2
+  adb root
+  adb wait-for-device
+  test "$(adb shell id -u | tr -d '\r')" = 0
+  if adb shell pm path com.habitline | grep -q '^package:'; then
+    echo 'The Production upgrade AVD already has Habitline installed.' >&2
     exit 1
   fi
-  node android/ci/production-upgrade-seed.cjs "$upgrade_fixture/HabitlineUpgradeSeed.habitline"
-  python3 -B android/ci/production_upgrade_smoke.py seed "$upgrade_fixture"
+  adb install "release/previous-$RELEASE_UPDATE_PREVIOUS_CODE.apk"
+  if [[ "$(installed_release_code)" != "$RELEASE_UPDATE_PREVIOUS_CODE" ]]; then
+    echo "Installed Production baseline is not version code $RELEASE_UPDATE_PREVIOUS_CODE." >&2
+    exit 1
+  fi
+  adb install "$HABITLINE_UPGRADE_WIDGET_HOST_APK"
+  adb shell appwidget grantbind --package com.habitline.upgradefixture --user 0
+  node android/ci/production-upgrade-seed.cjs "$upgrade_fixture/HabitlineUpgradeSeed.habitline" "$RELEASE_UPDATE_PREVIOUS_CODE"
+  node android/ci/production-upgrade-seed.cjs "$upgrade_fixture/HabitlineFlexibleSeed.habitline" flexible
+  python3 -B android/ci/production_upgrade_smoke.py seed "$upgrade_fixture" --baseline-code "$RELEASE_UPDATE_PREVIOUS_CODE"
 
   adb shell svc wifi enable
   # The emulator routes 10.0.2.2 to host loopback. The fixture relays TCP to
@@ -134,16 +179,16 @@ if [[ "${HABITLINE_PRODUCTION_UPGRADE:-}" == true ]]; then
     echo 'The isolated Production pairing fixture did not start.' >&2
     exit 1
   fi
-  python3 -B android/ci/production_upgrade_smoke.py pair "$upgrade_fixture"
+  python3 -B android/ci/production_upgrade_smoke.py pair "$upgrade_fixture" --baseline-code "$RELEASE_UPDATE_PREVIOUS_CODE"
 
   adb shell am force-stop com.habitline
   adb install -r release/current.apk
   if [[ "$(installed_release_code)" != "$RELEASE_UPDATE_CURRENT_CODE" ]]; then
-    echo 'Installed Production candidate is not version code 10.' >&2
+    echo "Installed Production candidate is not version code $RELEASE_UPDATE_CURRENT_CODE." >&2
     exit 1
   fi
-  python3 -B android/ci/production_upgrade_smoke.py verify "$upgrade_fixture"
-  echo 'API 34 Production upgraded in place from code 9 to 10 with tracker, reminders, profile, and pairing intact.' >> "$GITHUB_STEP_SUMMARY"
+  python3 -B android/ci/production_upgrade_smoke.py verify "$upgrade_fixture" --baseline-code "$RELEASE_UPDATE_PREVIOUS_CODE"
+  echo "API 34 Production upgraded in place from code $RELEASE_UPDATE_PREVIOUS_CODE to $RELEASE_UPDATE_CURRENT_CODE with tracker, reminders, profile, and pairing intact." >> "$GITHUB_STEP_SUMMARY"
   exit 0
 fi
 

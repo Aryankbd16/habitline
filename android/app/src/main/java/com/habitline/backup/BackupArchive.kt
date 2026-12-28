@@ -117,10 +117,18 @@ internal object BackupArchive {
     private val time = string { instantPattern.matches(it) && date(JsonPrimitive(it.take(10))) && runCatching { OffsetDateTime.parse(it) }.isSuccess }
     private val points = number { it in 0.0..1_000_000.0 }
     private val boolean: Check = { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
-    private val revision: Check = {
-        fields(it, mapOf("id" to id, "from" to nullable(date), "start" to date, "days" to whole(1,127),
-            "frequency" to choice("daily", "weekly"), "points" to points, "archived" to boolean)) &&
-            (it.asJsonObject.text("frequency") != "daily" || it.asJsonObject.integer("days") == 127)
+    private val revision: Check = { value ->
+        val frequency = if (value.isJsonObject) value.asJsonObject.get("frequency")
+            ?.takeIf { it.isJsonPrimitive }?.asString else null
+        val targetLimit = when (frequency) {
+            "weekly_count" -> 7
+            "monthly_count" -> 31
+            else -> null
+        }
+        val base = mapOf("id" to id, "from" to nullable(date), "start" to date, "days" to whole(1,127),
+            "frequency" to choice("daily", "weekly", "weekly_count", "monthly_count"), "points" to points, "archived" to boolean)
+        val shape = if (targetLimit == null) base else base + ("target" to whole(1, targetLimit))
+        fields(value, shape) && (frequency == "weekly" || value.asJsonObject.integer("days") == 127)
     }
     private val target = mapOf("id" to id, "title" to bounded(120, true), "target" to whole(1,1000000),
         "start" to date, "archivedOn" to nullable(date))

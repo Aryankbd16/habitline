@@ -92,10 +92,13 @@ def credentials(entry, env):
     return store
 
 
-def verify_previous(entry, baseline, folder, tool):
-    from release_evidence import download, published_baseline
-    published_baseline("production" if entry["package"] == PACKAGES["production"] else "preview2", baseline)
-    previous_dir = Path(folder) / "previous"
+def verify_previous(entry, baseline, folder, tool, *, tested_candidate=False):
+    from release_evidence import download, published_baseline, validated_candidate_baseline
+    if tested_candidate:
+        validated_candidate_baseline(baseline)
+    else:
+        published_baseline("production" if entry["package"] == PACKAGES["production"] else "preview2", baseline)
+    previous_dir = Path(folder) / f"previous-{baseline['versionCode']}"
     download(baseline["run"], baseline["artifact"], previous_dir)
     files = list(previous_dir.rglob("*.apk"))
     require(len(files) == 1 and hashlib.sha256(files[0].read_bytes()).hexdigest() == baseline["apkSHA256"],
@@ -105,17 +108,30 @@ def verify_previous(entry, baseline, folder, tool):
     package = tool("aapt", "dump", "badging", apk).splitlines()[0]
     expected = f"package: name='{entry['package']}' versionCode='{baseline['versionCode']}' versionName='{baseline['versionName']}'"
     require(expected in package, "Previous release identity mismatch")
+    if tested_candidate:
+        data = json.loads((previous_dir / "evidence.json").read_text())
+        required = {key: baseline[key] for key in ("package", "versionName", "versionCode", "commit", "apkSHA256", "run")}
+        required.update(attempt=str(baseline["attempt"]), signerSHA256=entry["sha256"],
+                        environment=entry["environment"], keyId=entry["key"],
+                        registryMatch=True, debuggable=False)
+        require(all(data.get(key) == value for key, value in required.items()),
+                "Signed baseline evidence does not match the reviewed artifact")
     return apk
 
 
 def sign(target, entry, probe=False):
-    from release_evidence import approved_environment, check_published_versions, evidence, previous_release
+    from release_evidence import (approved_environment, check_published_versions, evidence,
+                                  previous_release, production_upgrade_baselines)
     approved_environment(entry)
     sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools/34.0.0"
     version = os.environ["EXPECTED_VERSION"]
     code = int(os.environ["EXPECTED_CODE"])
     require(code > 0 and re.fullmatch(r"[A-Za-z0-9._+-]+", version), "Invalid version")
     baseline = None if probe else previous_release(entry, code)
+    production_baselines = ()
+    if target == "production" and not probe:
+        require(version == "1.9-smart-habits", "Unexpected Production candidate version")
+        production_baselines = production_upgrade_baselines(entry, code)
     if baseline is not None:
         check_published_versions(target, baseline)
     if not probe and target != "production" and entry["status"] == "approved":
@@ -147,7 +163,12 @@ def sign(target, entry, probe=False):
             print("Disposable APK verified with production signer " + entry["sha256"])
             return
         same_signer_upgrade = baseline["versionCode"] > 0 and "signerTransition" not in baseline
-        if same_signer_upgrade:
+        prior_upgrades = {}
+        if production_baselines:
+            published, tested = production_baselines
+            prior_upgrades[published["versionCode"]] = verify_previous(entry, published, folder, tool)
+            prior_upgrades[tested["versionCode"]] = verify_previous(entry, tested, folder, tool, tested_candidate=True)
+        elif same_signer_upgrade:
             prior = verify_previous(entry, baseline, folder, tool)
         publish = target == "production" or entry["status"] == "approved"
         report = dict(package=entry["package"], versionName=name, versionCode=code, environment=entry["environment"], debuggable=False,
@@ -155,9 +176,16 @@ def sign(target, entry, probe=False):
                       signatureSchemes=schemes, apkSHA256=hashlib.sha256(apk.read_bytes()).hexdigest(),
                       run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"],
                       commit=os.environ["GITHUB_SHA"], status="approved" if publish else entry["status"])
+        if production_baselines:
+            report["upgradeBaselines"] = [
+                {key: source[key] for key in ("versionCode", "versionName", "run", "artifact", "apkSHA256")}
+                for source in production_baselines
+            ]
         release = Path("release")
         release.mkdir()
-        if same_signer_upgrade:
+        for source_code, prior_apk in prior_upgrades.items():
+            (release / f"previous-{source_code}.apk").write_bytes(prior_apk.read_bytes())
+        if same_signer_upgrade and not production_baselines:
             (release / "previous.apk").write_bytes(prior.read_bytes())
         (release / "current.apk").write_bytes(apk.read_bytes())
         (release / "evidence.json").write_text(json.dumps(report, indent=2) + "\n")

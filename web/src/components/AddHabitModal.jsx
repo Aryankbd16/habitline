@@ -2,6 +2,7 @@ import { useState, useEffect, useId } from 'react'
 import Modal from './Modal'
 import { useHabits } from '../context/HabitsContext'
 import { todayStr } from '../lib/dateUtils'
+import { isFlexibleFrequency } from '../lib/schedule'
 import { Archive } from 'lucide-react'
 
 const ICON_GROUPS = [
@@ -17,6 +18,7 @@ const ICON_GROUPS = [
 
 const CATEGORIES = ['Study', 'Coding', 'Projects', 'Fitness', 'Health', 'Sleep', 'Nutrition', 'Reading', 'Finance', 'Productivity', 'Career', 'Personal', 'General', 'Other']
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const SCHEDULES = { daily: 'Every day', weekly: 'Custom days', weekly_count: 'Weekly target', monthly_count: 'Monthly target' }
 
 const emptyForm = {
   name: '',
@@ -25,6 +27,7 @@ const emptyForm = {
   icon: '⭐',
   frequencyType: 'daily',
   days: [1, 2, 3, 4, 5],
+  frequencyTarget: '',
   points: 10,
   xpValue: 10,
   priority: 'medium',
@@ -48,6 +51,7 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
         icon: editingHabit.icon || '⭐',
         frequencyType: editingHabit.frequency?.type || 'daily',
         days: editingHabit.frequency?.days || [1, 2, 3, 4, 5],
+        frequencyTarget: editingHabit.frequency?.target ?? '',
         points: editingHabit.points ?? 10,
         xpValue: editingHabit.xpValue ?? 10,
         priority: editingHabit.priority || 'medium',
@@ -68,10 +72,16 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
     }))
   }
 
+  const flexible = isFlexibleFrequency({ type: form.frequencyType })
+  const targetLimit = form.frequencyType === 'weekly_count' ? 7 : 31
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
-    if (form.frequencyType !== 'daily' && !form.days.length) return setError('Select at least one weekday.')
+    if (form.frequencyType === 'weekly' && !form.days.length) return setError('Select at least one weekday.')
+    const target = Number(form.frequencyTarget)
+    if (flexible && (!Number.isInteger(target) || target < 1 || target > targetLimit)) {
+      return setError(`Enter a target from 1 to ${targetLimit}.`)
+    }
     if (!form.name.trim()) return setError('Give your habit a name.')
     const points = Number(form.points)
     if (!Number.isFinite(points) || points < 0) return setError('Points must be a non-negative number.')
@@ -89,7 +99,7 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
         startDate: form.startDate,
         reminderTime: [...form.reminderTimes].sort().join(',') || null,
         frequency:
-          form.frequencyType === 'daily'
+          flexible ? { type: form.frequencyType, target } : form.frequencyType === 'daily'
             ? { type: 'daily' }
             : { type: 'weekly', days: form.days },
       }
@@ -216,8 +226,8 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
 
         {/* Schedule Frequency */}
         <Field label="Schedule Frequency">
-          <div className="flex gap-2 mb-2.5">
-            {['daily', 'weekly'].map((t) => (
+          <div className="grid grid-cols-2 gap-2 mb-2.5">
+            {Object.entries(SCHEDULES).map(([t, label]) => (
               <button
                 type="button"
                 key={t}
@@ -228,10 +238,16 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
                     : 'bg-[var(--bg-surface-elevated)] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-color)]'
                 }`}
               >
-                {t === 'daily' ? 'Every day' : 'Custom days'}
+                {label}
               </button>
             ))}
           </div>
+          {flexible && (
+            <input aria-label="Completion target" type="number" min="1" max={targetLimit} required
+              value={form.frequencyTarget} onChange={(e) => setForm((f) => ({ ...f, frequencyTarget: e.target.value }))}
+              className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2"
+            />
+          )}
           {form.frequencyType === 'weekly' && (
             <div className="flex gap-1.5 justify-between pt-1">
               {WEEKDAYS.map((label, i) => (

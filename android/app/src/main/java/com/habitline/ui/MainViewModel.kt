@@ -257,6 +257,8 @@ internal class MainViewModel(application: Application, private val saved: SavedS
             putString("start", schedule?.startDate ?: snapshot.today.toString())
             putBoolean("daily", schedule == null || schedule.weekdayMask == DAILY_MASK)
             putInt("weekdays", if (schedule == null || schedule.weekdayMask == DAILY_MASK) 62 else schedule.weekdayMask)
+            putString("frequencyPeriod", schedule?.frequencyPeriod)
+            putString("frequencyCount", schedule?.frequencyCount?.toString().orEmpty())
         }
         saved["route"] = "editor"
     }

@@ -254,6 +254,34 @@
                     android:text="@string/schedule" />
 
                 <RadioGroup
+                    android:id="@+id/schedule_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <com.google.android.material.radiobutton.MaterialRadioButton
+                        android:id="@+id/fixed_schedule"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="@string/fixed_schedule" />
+
+                    <com.google.android.material.radiobutton.MaterialRadioButton
+                        android:id="@+id/flexible_week"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="@string/flexible_week" />
+
+                    <com.google.android.material.radiobutton.MaterialRadioButton
+                        android:id="@+id/flexible_month"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="@string/flexible_month" />
+                </RadioGroup>
+
+                <RadioGroup
                     android:id="@+id/frequency"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -283,6 +311,22 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:orientation="vertical" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/frequency_count_layout"
+                    style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/frequency_count"
+                    app:helperText="@string/frequency_help">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/frequency_count"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:maxLength="2" />
+                </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/start_date"

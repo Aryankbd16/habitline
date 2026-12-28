@@ -30,12 +30,19 @@ data class TrackerSnapshot(
 
     fun isDone(id: String, day: LocalDate = today) = day <= today && byDay[day.toString()]?.containsKey(id) == true
 
+    // Eligibility uses dated revisions. A target edit counts all existing marks in
+    // the newly selected period, without changing their original dates or rewards.
+    fun frequencyProgress(id: String, day: LocalDate = today): FrequencyProgress? =
+        schedule(id, day)?.frequency?.progress(day, completedDays[id].orEmpty().map(LocalDate::parse))
+
     fun day(date: LocalDate): DayProgress {
         val completions = if (date <= today) byDay[date.toString()].orEmpty() else emptyMap()
         return DayProgress(habits.mapNotNull { habit ->
-            val scheduled = schedule(habit.id, date).scheduledOn(date)
+            val revision = schedule(habit.id, date)
+            val scheduled = revision?.frequency == null && revision.scheduledOn(date)
+            val eligible = revision.scheduledOn(date)
             val completion = completions[habit.id]
-            if (scheduled || completion != null) Occurrence(habit, scheduled, completion) else null
+            if (eligible || completion != null) Occurrence(habit, scheduled, completion, eligible) else null
         })
     }
 
@@ -53,7 +60,7 @@ data class TrackerSnapshot(
     }
 
     fun streak(id: String): Int {
-        if (schedule(id)?.archived == true) return 0
+        if (schedule(id)?.let { it.archived || it.frequency != null } == true) return 0
         val dates = completedDays[id].orEmpty()
         if (dates.isEmpty()) return 0
         val earliest = revisions[id]?.minOfOrNull { it.startDate } ?: today.toString()
@@ -61,6 +68,7 @@ data class TrackerSnapshot(
         if (schedule(id, cursor).scheduledOn(cursor) && cursor.toString() !in dates) cursor = cursor.minusDays(1)
         var length = 0
         while (cursor.toString() >= earliest) {
+            if (schedule(id, cursor)?.frequency != null) break
             if (cursor.toString() in dates) length++
             else if (schedule(id, cursor).scheduledOn(cursor)) break
             cursor = cursor.minusDays(1)
@@ -69,7 +77,12 @@ data class TrackerSnapshot(
     }
 }
 
-data class Occurrence(val habit: LocalHabit, val scheduled: Boolean, val completion: HabitCompletion?)
+data class Occurrence(
+    val habit: LocalHabit,
+    val scheduled: Boolean,
+    val completion: HabitCompletion?,
+    val eligible: Boolean = scheduled
+)
 
 data class DayProgress(val occurrences: List<Occurrence>) {
     val scheduled = occurrences.count { it.scheduled }

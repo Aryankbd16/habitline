@@ -49,8 +49,10 @@ internal fun TrackerSnapshot.streakMarks(habitId: String, dates: Iterable<LocalD
     if (done.isEmpty()) return@sequence
     var length = 0
     for (day in dateRange(done.first(), done.last())) {
-        if (day in done) yield(StreakMark(day, ++length))
-        else if (schedule(habitId, day).scheduledOn(day)) length = 0
+        val revision = schedule(habitId, day)
+        if (revision?.frequency != null) length = 0
+        else if (day in done) yield(StreakMark(day, ++length))
+        else if (revision.scheduledOn(day)) length = 0
     }
 }
 
@@ -125,7 +127,7 @@ class ProgressAnalytics(private val snapshot: TrackerSnapshot) {
         val recorded = byHabit[habit]?.get(date)
         val schedule = snapshot.schedule(habit, date)
         // A persisted mark represents a known opportunity even without a matching schedule.
-        if (recorded == null && !schedule.scheduledOn(date)) return null
+        if (recorded == null && (schedule?.frequency != null || !schedule.scheduledOn(date))) return null
         val points = schedule?.points ?: snapshot.latestSchedule(habit)?.points ?: 0.0
         return Opportunity(recorded?.pointsEarned ?: 0.0, recorded?.pointsEarned ?: points, points, recorded != null)
     }

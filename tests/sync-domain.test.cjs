@@ -532,6 +532,42 @@ test('replica habit updates preserve laptop reminders and cannot delete survivin
   assert.equal(f.db.prepare('SELECT name FROM habits WHERE id=?').get(created.id).name, 'From Android')
 })
 
+test('flexible schedule edits round-trip through replica and backup without changing history or local reminders', t => {
+  const phone = setup(t), laptop = setup(t, false)
+  const mark = records.find(row => row.type === 'completion' && row.data.xp !== null)
+  const habit = records.find(row => row.type === 'habit' && row.data.id === mark.data.habit)
+  const before = op(habit)
+  const child = op(mark)
+  assert.deepEqual(phone.push(before, child).map(row => row.outcome), ['applied', 'applied'])
+  const initial = phone.store.pull(phone.identity, { ...phone.frame, cursor: phone.cursor })
+  mirrorThrough(phone, laptop, phone.cursor)
+  laptop.db.prepare("UPDATE habits SET reminder_time='07:00,18:00' WHERE id=?").run(before.id)
+
+  const last = habit.data.revisions.at(-1)
+  const weekly = { ...last, id: randomUUID(), from: '2098-12-29', frequency: 'weekly_count', days: 127, target: 4 }
+  const monthly = { ...weekly, id: randomUUID(), from: '2099-01-11', frequency: 'monthly_count', target: 12 }
+  const revisions = [...habit.data.revisions, weekly, monthly]
+  const edit = op({ ...habit, data: { ...habit.data, reminderTime: null, reminderDays: null, revisions } },
+    { kind: 'update', base: 1, baseOperationId: before.operationId })
+  assert.equal(phone.push(edit)[0].outcome, 'applied')
+  mirrorThrough(phone, laptop, initial.cursor)
+
+  for (const replica of [phone, laptop]) {
+    const rows = replica.archive()
+    assert.deepEqual(rows.find(row => row.type === 'habit').data.revisions, revisions)
+    assert.deepEqual(rows.find(row => row.type === 'completion').data, mark.data)
+    assert.equal(replica.db.prepare('SELECT count(*) AS n FROM xp_events').get().n, 1)
+  }
+  assert.equal(laptop.db.prepare('SELECT reminder_time FROM habits WHERE id=?').get(before.id).reminder_time, '07:00,18:00')
+  assert.deepEqual(JSON.parse(laptop.db.prepare('SELECT frequency FROM habits WHERE id=?').get(before.id).frequency),
+    { type: 'monthly_count', target: 12 })
+  for (const invalid of [{ ...weekly, target: 0 }, { ...weekly, target: 8 }, { ...monthly, days: 42 }]) {
+    const bad = op({ ...habit, data: { ...habit.data, revisions: [...habit.data.revisions, invalid] } },
+      { kind: 'update', base: 2, baseOperationId: edit.operationId })
+    assert.throws(() => phone.push(bad))
+  }
+})
+
 test('undo appends the original XP reversal once and prevents re-marking a deleted lifecycle ID', t => {
   const f = setup(t)
   const row = records.find(record => record.type === 'completion' && record.data.xp !== null)

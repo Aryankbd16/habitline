@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
 from sign_apk import require
 
@@ -137,13 +138,71 @@ def published_baseline(target, baseline):
                 for job in jobs), "Previous APK publication step did not succeed")
 
 
-def require_candidate_regressions(run_id, commit):
+def production_upgrade_baselines(entry, candidate_code):
+    published = previous_release(entry, candidate_code)
+    tested = entry.get("signedUpgradeBaseline", {})
+    require(isinstance(tested, dict) and entry["package"] == "com.habitline" and candidate_code == 11 and
+            published["versionCode"] == 9 and published["versionName"] == "1.7-reminders" and
+            "signerTransition" not in published and tested.get("package") == entry["package"] and
+            tested.get("versionCode") == 10 and tested.get("versionName") == "1.8-evolution",
+            "Unsupported Production upgrade set: expected codes 9 and 10 to code 11")
+    for key, pattern in (("commit", r"[0-9a-f]{40}"), ("apkSHA256", r"[0-9a-f]{64}"),
+                         ("run", r"[1-9][0-9]*"), ("artifactId", r"[1-9][0-9]*")):
+        require(re.fullmatch(pattern, tested.get(key, "")), "Invalid signed baseline " + key)
+    require(type(tested.get("attempt")) is int and tested["attempt"] > 0,
+            "Invalid signed baseline attempt")
+    return published, tested
+
+
+def validated_candidate_baseline(baseline):
+    run_id, attempt = baseline["run"], baseline["attempt"]
+    expected = f"habitline-upgrade-candidate-{baseline['versionName']}-code{baseline['versionCode']}-{run_id}-{attempt}"
+    require(baseline["artifact"] == expected, "Unexpected signed baseline artifact name")
+    run = api(f"actions/runs/{run_id}/attempts/{attempt}")
+    require(str(run["id"]) == run_id and run["run_attempt"] == attempt and
+            run["status"] == "completed" and run["conclusion"] == "success" and
+            run["path"] == ".github/workflows/android-upgrade-validation.yml" and
+            run["event"] == "workflow_dispatch" and run["head_branch"] == BRANCH and
+            run["head_sha"] == baseline["commit"] and
+            run["head_repository"]["full_name"].lower() == REPO.lower(),
+            "Unexpected signed baseline run")
+    jobs = api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
+    required_steps = {
+        "Require both regression gates for candidate delivery",
+        "Verify the genuine signed code 9 baseline and sign the code 10 candidate for the emulator",
+        "Validate signed code 9 to code 10 upgrade on the disposable API 34 emulator",
+        "Verify checksum of the APK tested on the emulator",
+        "Upload verified upgrade candidate",
+    }
+    require(any(job["name"] == "signed-upgrade" and job["conclusion"] == "success" and
+                required_steps <= {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
+                for job in jobs), "Signed baseline validation and upload did not succeed")
+    artifact = api(f"actions/artifacts/{baseline['artifactId']}")
+    workflow = artifact["workflow_run"]
+    require(str(artifact["id"]) == baseline["artifactId"] and artifact["name"] == expected and
+            artifact["expired"] is False and str(workflow["id"]) == run_id and
+            workflow["head_sha"] == baseline["commit"] and workflow["head_branch"] == BRANCH,
+            "Signed baseline artifact is unavailable or has different provenance")
+
+
+def candidate_regression_run(run_id, commit):
     require(re.fullmatch(r"[1-9][0-9]*", run_id) and re.fullmatch(r"[0-9a-f]{40}", commit),
             "Invalid candidate regression run or commit")
     run = api(f"actions/runs/{run_id}")
-    require(run["status"] == "completed" and run["conclusion"] == "success" and run["event"] == "push"
-            and run["path"] == ".github/workflows/android-apk.yml" and run["head_branch"] == BRANCH
+    require(run["event"] == "push" and run["path"] == ".github/workflows/android-apk.yml" and run["head_branch"] == BRANCH
             and run["head_sha"] == commit and run["head_repository"]["full_name"].lower() == REPO.lower(),
+            "Candidate requires push CI for this exact checkpoint commit")
+    return run
+
+
+def require_candidate_regressions(run_id, commit, *, wait=False):
+    run = candidate_regression_run(run_id, commit)
+    if wait:
+        deadline = time.monotonic() + 45 * 60
+        while run["status"] != "completed" and time.monotonic() < deadline:
+            time.sleep(20)
+            run = candidate_regression_run(run_id, commit)
+    require(run["status"] == "completed" and run["conclusion"] == "success",
             "Candidate requires successful push CI for this exact checkpoint commit")
     jobs = api(f"actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs?per_page=100")["jobs"]
     for job_name, gate in (("build", "Require completed Android regression checks"),

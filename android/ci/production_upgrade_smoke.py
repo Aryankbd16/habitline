@@ -9,6 +9,7 @@ import json
 from operator import itemgetter
 from pathlib import Path
 import re
+import sqlite3
 import ssl
 import subprocess
 import time
@@ -21,6 +22,7 @@ from stage_c_smoke import adb, find, hierarchy, input_text, launch, tap
 
 DOWNLOADS = "/sdcard/Download/"
 SEED = "HabitlineUpgradeSeed.habitline"
+FLEXIBLE_SEED = "HabitlineFlexibleSeed.habitline"
 EXPORT = "habitline-backup.habitline"
 PROFILE = "UpgradeCheck"
 HABIT = "⭐ UpgradeHistory"
@@ -28,6 +30,8 @@ NEW_HABIT = "UpgradeToday"
 PAIRED = "Paired. The laptop verified this device’s certificate."
 PAIRING_DIALOG = "Enter pairing details"
 PAIRING_TEXT_CHUNK = 64
+WIDGET_HOST = "com.habitline.upgradefixture/.WidgetHostActivity"
+WIDGET_HOST_START = ("shell", "am", "start", "-W", "-f", "0x18000000", "-n", WIDGET_HOST)
 
 
 def require(condition, message):
@@ -120,11 +124,10 @@ def data_rows(records, kind):
 
 
 def verify_seed(seed, actual, today):
-    # Compare both historical completions and their points/XP ledger. Code 9
-    # has schedule revisions, but no evolution target IDs to assign retroactively.
     habits = data_rows(actual, "habit")
     fresh = [habit for habit in habits if habit["name"] == NEW_HABIT]
-    require(len(habits) == 2 and len(fresh) == 1, "Expected exactly the imported and newly created habits")
+    require(len(habits) == len(data_rows(seed, "habit")) + 1 and len(fresh) == 1,
+            "Expected exactly the imported and newly created habits")
     fresh_id = fresh[0]["id"]
     today_marks = {row["id"]: row["habit"] for row in data_rows(actual, "completion") if row["day"] == today}
     for kind in ("habit", "goal", "challenge", "completion", "xp"):
@@ -159,17 +162,32 @@ def verify_restored(before, after):
                 f"{kind} records were missing, changed, or duplicated after the signed upgrade")
 
 
-def seed_tracker(directory):
-    seed = directory / SEED
-    adb("push", str(seed), DOWNLOADS + SEED)
-    launch()
+def verify_flexible_export(before, fixtures, after):
+    expected = data_rows(fixtures, "habit")
+    ids = {row["id"] for row in expected}
+    imported = [row for row in data_rows(after[1], "habit") if row["id"] in ids]
+    # The archive codec and Room may serialize equal numerical points differently.
+    require(sorted(imported, key=itemgetter("id")) == sorted(expected, key=itemgetter("id")),
+            "Flexible schedule records did not round-trip with their exact values")
+    unchanged = [record for record in after[1]
+                 if record["type"] != "habit" or record["data"]["id"] not in ids]
+    verify_restored(before, (after[0], unchanged))
+
+
+def import_fixture(directory, filename):
+    adb("push", str(directory / filename), DOWNLOADS + filename)
     tap("nav_profile")
     tap("portable_import", scroll=True, enabled="true")
     open_downloads()
-    touch(document_control(SEED, lambda node: node.get("text") == SEED))
+    touch(document_control(filename, lambda node: node.get("text") == filename))
     touch(visible_node("enabled Merge confirmation", lambda node:
                        node.get("resource-id") == "android:id/button1"
                        and node.get("text", "").lower() == "merge" and node.get("enabled") == "true"))
+
+
+def seed_tracker(directory):
+    launch()
+    import_fixture(directory, SEED)
     tap("nav_dashboard")
     find("habitName", text=HABIT, scroll=True)
     tap("fabAdd", scroll=True)
@@ -185,6 +203,54 @@ def seed_tracker(directory):
     input_text("profile_name", PROFILE, PROFILE)
     tap("save_profile", scroll=True, enabled="true")
     find("profile_hero_name", text=PROFILE, scroll="up")
+
+
+def verify_room_schema(directory, version):
+    # Only the disposable userdebug emulator permits reading the installed app's database.
+    adb("shell", "am", "force-stop", "com.habitline")
+    source = "/data/user/0/com.habitline/databases/habitline.db"
+    snapshot = directory / f"room-{version}.db"
+    adb("pull", source, str(snapshot))
+    if subprocess.run(["adb", "shell", "test", "-f", source + "-wal"], timeout=10).returncode == 0:
+        adb("pull", source + "-wal", str(snapshot) + "-wal")
+    schema = Path("android/app/schemas/com.habitline.data.TrackerDatabase") / f"{version}.json"
+    expected_hash = json.loads(schema.read_text())["database"]["identityHash"]
+    with sqlite3.connect(snapshot) as db:
+        require(db.execute("PRAGMA user_version").fetchone() == (version,), f"Expected Room version {version}")
+        require(db.execute("SELECT identity_hash FROM room_master_table WHERE id = 42").fetchone() == (expected_hash,),
+                f"Room version {version} did not match the reviewed schema")
+        return {str(widget): habit for widget, habit in db.execute("SELECT widgetId, habitId FROM widget_bindings")}
+
+
+def widget_associations():
+    raw = adb("exec-out", "cat", "/data/user/0/com.habitline/shared_prefs/launcher-selections.xml")
+    return {item.get("name"): item.text for item in ElementTree.fromstring(raw).findall("string")}
+
+
+def verify_widget_name(name, legacy):
+    if legacy:
+        find("widget_habit_1", text="⭐ " + name)
+    else:
+        find("focus_name", text=name)
+
+
+def configure_widgets(baseline_code=10):
+    legacy = baseline_code == 9
+
+    def text_control(label):
+        return visible_node(label, lambda node: node.get("package") == "com.habitline" and
+                            node.get("text", "").casefold() == label.casefold())
+
+    names = ("UpgradeHistory",) if legacy else ("UpgradeHistory", NEW_HABIT)
+    for name in names:
+        adb(*WIDGET_HOST_START, "--ez", "todayWidget", str(legacy).lower())
+        if legacy:
+            touch(text_control("⭐ " + name))
+        else:
+            touch(text_control(name))
+            touch(text_control("Use widget"))
+        verify_widget_name(name, legacy)
+    launch()
 
 
 def fixture_client(directory):
@@ -276,7 +342,7 @@ def registered_device(request):
     return device
 
 
-def pair_baseline(directory):
+def pair_baseline(directory, baseline_code):
     request = fixture_client(directory)
     tap("nav_profile")
     tap("local_pairing", scroll=True)
@@ -299,8 +365,8 @@ def pair_baseline(directory):
     claim = wait_for("the phone's pending enrollment", lambda: request("upgrade-pairing")["pending"])
     request("approve", {"claim": claim, "code": code})
     find("pair_status", text=PAIRED, scroll="up")
-    (directory / "paired.json").write_text(json.dumps(registered_device(request)), encoding="utf-8")
-    print("Code 9 completed real pinned pairing, laptop approval, and mTLS device authentication.")
+    registered_device(request)
+    print(f"Code {baseline_code} completed real pinned pairing, laptop approval, and mTLS device authentication.")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     find("profile_hero_name", text=PROFILE, scroll="up")
     before = collect_backup()
@@ -308,16 +374,31 @@ def pair_baseline(directory):
     today = adb("shell", "date", "+%F").strip()
     verify_seed(expected, before[1], today)
     (directory / "before.json").write_text(json.dumps(before), encoding="utf-8")
-    print("Code 9 exported verified history, XP, goals, challenges, schedule revisions, and reminders after pairing.")
+    configure_widgets(baseline_code)
+    if baseline_code == 10:
+        widgets = widget_associations()
+        ids = {row["name"]: row["id"] for row in data_rows(before[1], "habit")}
+        require(len(widgets) == 2 and set(widgets.values()) == {ids["UpgradeHistory"], ids[NEW_HABIT]},
+                "Each widget must have its own configured habit")
+        verify_room_schema(directory, 6)
+    else:
+        widgets = verify_room_schema(directory, 5)
+        require(len(widgets) == 1 and set(widgets.values()) == {"upgrade-history"},
+                "The Today widget must have its own configured habit")
+    (directory / "widgets.json").write_text(json.dumps(widgets), encoding="utf-8")
+    (directory / "paired.json").write_text(json.dumps(registered_device(request)), encoding="utf-8")
+    print(f"Code {baseline_code} exported verified history, XP, goals, challenges, schedules, and reminders.")
 
 
-def verify_upgrade(directory):
+def verify_upgrade(directory, baseline_code):
     launch()
     find("habitName", text=HABIT, scroll=True)
     find("checkButton", selected="true", scroll=True)
     tap("nav_profile")
     find("profile_hero_name", text=PROFILE)
-    verify_restored(json.loads((directory / "before.json").read_text(encoding="utf-8")), collect_backup())
+    baseline = json.loads((directory / "before.json").read_text(encoding="utf-8"))
+    after_upgrade = collect_backup()
+    verify_restored(baseline, after_upgrade)
     print("Signed upgrade preserved the profile, habit, historical completions, XP, and exact reminder schedule.")
     tap("local_pairing", scroll=True)
     find("pair_status", text=PAIRED)
@@ -327,11 +408,35 @@ def verify_upgrade(directory):
         require(before[field] == after[field], f"Pairing {field} changed across the signed upgrade")
     require(after["last_seen"] > before["last_seen"], "No new mTLS connection used the saved pairing")
     print("The existing pairing reconnected with its original device identity and active certificate.")
+    saved_widgets = widget_associations() if baseline_code == 10 else None
+    legacy_widgets = verify_room_schema(directory, 7)
+    if saved_widgets is None:
+        saved_widgets = legacy_widgets
+    require(saved_widgets == json.loads((directory / "widgets.json").read_text(encoding="utf-8")),
+            "Widget associations changed across the signed upgrade")
+    names = {habit["id"]: habit["name"] for habit in data_rows(after_upgrade[1], "habit")}
+    for widget_id, habit_id in saved_widgets.items():
+        adb(*WIDGET_HOST_START, "--ei", "appWidgetId", widget_id)
+        verify_widget_name(names[habit_id], baseline_code == 9)
+    previous_schema = 5 if baseline_code == 9 else 6
+    print(f"Verified the Room {previous_schema} to 7 migration and saved widget associations.")
+    launch()
+    import_fixture(directory, FLEXIBLE_SEED)
+    actual = collect_backup()
+    _, added = read_backup((directory / FLEXIBLE_SEED).read_bytes())
+    verify_flexible_export(after_upgrade, added, actual)
+    print("Both flexible schedule types were imported and exported without changing existing data.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("seed", "pair", "verify"))
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--baseline-code", type=int, choices=(9, 10), required=True)
     args = parser.parse_args()
-    {"seed": seed_tracker, "pair": pair_baseline, "verify": verify_upgrade}[args.phase](args.directory)
+    if args.phase == "seed":
+        seed_tracker(args.directory)
+    elif args.phase == "pair":
+        pair_baseline(args.directory, args.baseline_code)
+    else:
+        verify_upgrade(args.directory, args.baseline_code)

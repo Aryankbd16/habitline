@@ -38,7 +38,7 @@ import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
-class NativeCapabilitiesTest {
+class NativeCapabilitiesTest : SmartHabitStorageCases() {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
@@ -184,8 +184,10 @@ class NativeCapabilitiesTest {
         val notifications = ReminderNotifications(context)
         val notificationManager = context.getSystemService(NotificationManager::class.java)
         val now = repo.nativeSnapshot().now
-        val first = repo.addHabit(uuid(), HabitInput("Native test first", now.toLocalDate()))
-        val second = repo.addHabit(uuid(), HabitInput("Native test second", now.toLocalDate()))
+        val fixtureLabel = uuid().take(8)
+        val first = repo.addHabit(uuid(), HabitInput("Native test first $fixtureLabel", now.toLocalDate(),
+            description = "Practise guitar chords"))
+        val second = repo.addHabit(uuid(), HabitInput("Native test second $fixtureLabel", now.toLocalDate()))
         try {
             notifications.ensureChannel()
             assertEquals(NotificationManager.IMPORTANCE_DEFAULT,
@@ -234,13 +236,14 @@ class NativeCapabilitiesTest {
             val day = native.now.toLocalDate()
             val ticket = ReminderTicket(first.id, fresh.updatedAt, day, native.now.zone,
                 settingsTime.atDate(day).atZone(native.now.zone).toInstant())
-            repo.deliverReminder(ticket) { notifications.publish(it, ticket) }
+            repo.deliverSmartReminder(ticket) { habit, message -> notifications.publish(habit, ticket, message) }
             lateinit var posted: android.app.Notification
             eventually {
                 notificationManager.activeNotifications.firstOrNull { it.tag == ReminderNotifications.tag(ticket) }
                     ?.notification?.also { posted = it } != null
             }
             assertEquals(first.name, posted.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+            assertTrue(posted.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("piece"))
             val action = posted.actions.single().actionIntent
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 assertTrue(action.isImmutable)
@@ -416,7 +419,17 @@ class NativeCapabilitiesTest {
                 val widget = host.allocateAppWidgetId()
                 assertTrue(manager.bindAppWidgetIdIfAllowed(widget, ComponentName(context, provider)))
                 manager.updateAppWidgetOptions(widget, Bundle().apply {
-                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, if (index % 2 == 0) 96 else 180)
+                    val height = if (index % 2 == 0) 96 else 180
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, height)
+                    if (provider == com.habitline.widget.SingleHabitWidget::class.java) {
+                        val width = if (index == 0) 126 else 180
+                        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, width)
+                        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, width)
+                        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, height)
+                        if (Build.VERSION.SDK_INT >= 31) putParcelableArrayList(
+                            AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(android.util.SizeF(width.toFloat(), height.toFloat()))
+                        )
+                    }
                 })
                 val intent = Intent(context, com.habitline.ui.FocusWidgetConfigActivity::class.java)
                     .setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widget)
@@ -436,6 +449,21 @@ class NativeCapabilitiesTest {
                                 (if (index % 2 == 0) android.view.View.GONE else android.view.View.VISIBLE)
                     }
                     matches
+                }
+                if (provider == com.habitline.widget.SingleHabitWidget::class.java) {
+                    assertFalse(repository.widgetSnapshot().isDone(key))
+                    instrumentation.runOnMainSync {
+                        val action = if (index == 0) view.findViewById<android.view.View>(R.id.individual_check) else {
+                            val calendar = view.findViewById<android.view.ViewGroup>(R.id.individual_calendar)
+                            (1 until calendar.childCount).asSequence().flatMap { row ->
+                                val week = calendar.getChildAt(row) as android.view.ViewGroup
+                                (0 until week.childCount).asSequence().map { week.getChildAt(it) }
+                            }.single { it.hasOnClickListeners() }
+                        }
+                        assertTrue(action.performClick())
+                    }
+                    eventually { repository.widgetSnapshot().isDone(key) }
+                    assertEquals(1, repository.snapshot().progress.events.count { it.habitId == key && it.kind == "award" })
                 }
             }
         } finally {

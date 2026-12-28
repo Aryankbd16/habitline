@@ -19,24 +19,28 @@ internal object NativeIntents {
 
     fun reminderUri(ticket: ReminderTicket): Uri = Uri.Builder().scheme(SCHEME).authority("reminder")
         .appendPath(ticket.habitId).appendPath(ticket.updatedAt).appendPath(ticket.day.toString())
-        .appendPath(ticket.zone.id).appendPath(ticket.due.toString()).appendPath(ticket.slot.toString()).build()
+        .appendPath(ticket.zone.id).appendPath(ticket.due.toString()).appendPath(ticket.slot.toString())
+        .apply { ticket.scheduleKey?.let { appendPath(it) } }.build()
 
     fun readReminder(uri: Uri?): ReminderTicket? {
-        val fields = fields(uri, "reminder", 6) ?: fields(uri, "reminder", 5) ?: return null
+        val fields = fields(uri, "reminder", 7) ?: fields(uri, "reminder", 6) ?: fields(uri, "reminder", 5) ?: return null
         val habit = validId(fields[0]) ?: return null
         return runCatching {
             val ticket = ReminderTicket(habit, fields[1], LocalDate.parse(fields[2]), ZoneId.of(fields[3]), Instant.parse(fields[4]))
-            fields.getOrNull(5)?.let { ticket.copy(slot = java.time.LocalTime.parse(it)) } ?: ticket
+            fields.getOrNull(5)?.let { ticket.copy(slot = java.time.LocalTime.parse(it), scheduleKey = fields.getOrNull(6)) }
+                ?: ticket
         }.getOrNull()
     }
 
-    fun widgetUri(mark: WidgetMark): Uri = Uri.Builder().scheme(SCHEME).authority("widget-mark")
+    fun widgetUri(mark: WidgetMark): Uri = Uri.Builder().scheme(SCHEME)
+        .authority(if (mark.individual) "habit-widget-mark" else "widget-mark")
         .appendPath(mark.widget.toString()).appendPath(mark.focus ?: "-").appendPath(mark.habit)
         .appendPath(mark.day.toString()).appendPath(mark.desired.toString())
         .appendPath(mark.expectedCompletionId ?: "-").build()
 
     fun readWidgetMark(uri: Uri?): WidgetMark? {
-        val fields = fields(uri, "widget-mark", 6) ?: return null
+        val individual = uri?.authority == "habit-widget-mark"
+        val fields = fields(uri, if (individual) "habit-widget-mark" else "widget-mark", 6) ?: return null
         val widget = fields[0].toIntOrNull()?.takeIf { it > 0 } ?: return null
         val focus = if (fields[1] == "-") null else validId(fields[1]) ?: return null
         val habit = validId(fields[2]) ?: return null
@@ -44,7 +48,8 @@ internal object NativeIntents {
         val desired = fields[4].toBooleanStrictOrNull() ?: return null
         val expected = if (fields[5] == "-") null else validId(fields[5]) ?: return null
         if (desired == (expected != null)) return null
-        return WidgetMark(widget, focus, habit, day, desired, expected)
+        if (individual && (!desired || focus != habit)) return null
+        return WidgetMark(widget, focus, habit, day, desired, expected, individual)
     }
 
     fun habit(context: Context, habit: String): PendingIntent = PendingIntent.getActivity(

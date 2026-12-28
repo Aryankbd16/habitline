@@ -14,6 +14,8 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.habitline.R
 import com.habitline.data.DAILY_MASK
+import com.habitline.data.FrequencyPeriod
+import com.habitline.data.FrequencyTarget
 import com.habitline.data.HabitInput
 import com.habitline.data.LocalSettings
 import com.habitline.data.ThemeChoice
@@ -96,11 +98,34 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
     binding.inputPriority.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, HabitInput.priorities.map { priorityLabel(it) })
     binding.inputPriority.setSelection(HabitInput.priorities.indexOf(initial.getString("priority")).coerceAtLeast(0))
     binding.frequency.check(if (initial.getBoolean("daily")) R.id.daily else R.id.weekdays)
-    binding.weekdayOptions.isVisible = !initial.getBoolean("daily")
+    binding.scheduleMode.check(when (initial.getString("frequencyPeriod")) {
+        FrequencyPeriod.WEEK.name -> R.id.flexible_week
+        FrequencyPeriod.MONTH.name -> R.id.flexible_month
+        else -> R.id.fixed_schedule
+    })
+    binding.frequencyCount.setText(initial.getString("frequencyCount"))
+    fun updateScheduleFields() {
+        val fixed = binding.scheduleMode.checkedRadioButtonId == R.id.fixed_schedule
+        binding.frequency.isVisible = fixed
+        binding.weekdayOptions.isVisible = fixed && binding.frequency.checkedRadioButtonId == R.id.weekdays
+        binding.frequencyCountLayout.isVisible = !fixed
+    }
+    updateScheduleFields()
+    binding.scheduleMode.setOnCheckedChangeListener { _, id ->
+        val period = when (id) {
+            R.id.flexible_week -> FrequencyPeriod.WEEK
+            R.id.flexible_month -> FrequencyPeriod.MONTH
+            else -> null
+        }
+        model.changeDraft { putString("frequencyPeriod", period?.name) }
+        binding.editorError.isVisible = false
+        updateScheduleFields()
+    }
     val fields = mapOf(
         "name" to binding.inputName, "description" to binding.inputDescription, "category" to binding.inputCategory,
         "quantity" to binding.targetQuantity, "unit" to binding.measureUnit,
-        "icon" to binding.inputIcon, "points" to binding.inputPoints, "xp" to binding.inputXp
+        "icon" to binding.inputIcon, "points" to binding.inputPoints, "xp" to binding.inputXp,
+        "frequencyCount" to binding.frequencyCount
     )
     fields.forEach { (key, field) ->
         field.doAfterTextChanged { value ->
@@ -118,7 +143,7 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
     }
     binding.frequency.setOnCheckedChangeListener { _, id ->
         val daily = id == R.id.daily
-        binding.weekdayOptions.isVisible = !daily
+        updateScheduleFields()
         binding.editorError.isVisible = false
         model.changeDraft { putBoolean("daily", daily) }
     }
@@ -178,12 +203,23 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
             showFormError(getString(R.string.xp_invalid))
             return@setOnClickListener
         }
+        val period = draft.getString("frequencyPeriod")?.let(FrequencyPeriod::valueOf)
+        val target = if (period == null) null else {
+            val count = wholeNumber(draft.getString("frequencyCount").orEmpty())
+            if (count == null || count !in 1..period.maximum) {
+                showFormError(getString(R.string.frequency_invalid, period.maximum))
+                binding.frequencyCount.requestFocus()
+                return@setOnClickListener
+            }
+            FrequencyTarget(period, count)
+        }
         val values = HabitInput(
             name = draft.getString("name").orEmpty(), startDate = startDate(),
             quantity = draft.getString("quantity").orEmpty().replace(separator, '.'), unit = draft.getString("unit").orEmpty(),
             description = draft.getString("description").orEmpty(), category = draft.getString("category").orEmpty(),
             icon = draft.getString("icon").orEmpty(), priority = draft.getString("priority") ?: "medium",
-            points = points, xpValue = xp, weekdayMask = if (draft.getBoolean("daily")) DAILY_MASK else draft.getInt("weekdays")
+            points = points, xpValue = xp, frequency = target,
+            weekdayMask = if (target != null || draft.getBoolean("daily")) DAILY_MASK else draft.getInt("weekdays")
         )
         try {
             val original = state?.habits?.find { it.id == draft.getString("id") }
@@ -220,6 +256,7 @@ internal fun MainActivity.editorScreen(): ScreenRenderer {
         binding.saveHabit.isEnabled = !busy
         fields.values.forEach { it.isEnabled = !busy }
         listOf(binding.categoryChoices, binding.inputPriority, binding.daily, binding.weekdays, binding.startDate).forEach { it.isEnabled = !busy }
+        listOf(binding.fixedSchedule, binding.flexibleWeek, binding.flexibleMonth).forEach { it.isEnabled = !busy }
         emojiButtons.forEach { it.second.isEnabled = !busy }
         dayIds.forEach { binding.root.findViewById<View>(it).isEnabled = !busy }
     }

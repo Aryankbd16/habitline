@@ -45,6 +45,9 @@ interface TrackerDao {
     @Query("SELECT * FROM completions WHERE day = :day ORDER BY id")
     fun completionsOn(day: String): List<HabitCompletion>
 
+    @Query("SELECT * FROM completions WHERE day BETWEEN :start AND :end")
+    fun completionsBetween(start: String, end: String): List<HabitCompletion>
+
     @Query("SELECT * FROM completions WHERE habitId = :id AND day = :day")
     fun completion(id: String, day: String): HabitCompletion?
 

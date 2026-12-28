@@ -296,7 +296,8 @@ class PairingTransportTest {
             val laptop = UUID.randomUUID().toString()
             val phone = UUID.randomUUID().toString()
             writeLaptop(laptop,"Laptop baseline")
-            writer().addHabit(phone,HabitInput("Phone baseline",date,points = 1.0))
+            val weekdays = 42
+            writer().addHabit(phone,HabitInput("Phone baseline",date,weekdayMask = weekdays,points = 1.0))
             val review = controller().preview(link,key,false)
             assertEquals(1L,review.upload)
             assertEquals(1L,review.download)
@@ -313,6 +314,11 @@ class PairingTransportTest {
             assertEquals("Laptop baseline",phoneName(laptop))
             assertEquals("Phone baseline",laptopName(phone).asString)
             assertEquals(2,control("tracker-habit",mapOf("id" to phone)).get("count").asInt)
+            writeLaptop(phone, "Laptop renamed fixed habit")
+            assertTrue(controller().synchronize(scope,link,key).complete)
+            assertEquals("Laptop renamed fixed habit",phoneName(phone))
+            assertEquals(weekdays, writer().snapshot().latestSchedule(phone)?.weekdayMask)
+            assertNull(writer().snapshot().latestSchedule(laptop)?.frequency)
 
             writer().updateHabit(phone,HabitInput("Phone edit",date,points = 1.0))
             writeLaptop(laptop,"Laptop edit")
@@ -354,6 +360,39 @@ class PairingTransportTest {
             assertTrue(controller().synchronize(scope,link,key).complete)
             assertTrue(laptopName(phone).isJsonNull)
             assertEquals(0,control("tracker-habit",mapOf("id" to phone)).get("count").asInt)
+
+            val flexible = UUID.randomUUID().toString()
+            val weekly = com.habitline.data.FrequencyTarget(com.habitline.data.FrequencyPeriod.WEEK, 4)
+            val monthly = com.habitline.data.FrequencyTarget(com.habitline.data.FrequencyPeriod.MONTH, 12)
+            val reminders = com.habitline.data.ReminderSettings(
+                listOf(java.time.LocalTime.of(8, 0), java.time.LocalTime.of(18, 30)), weekdays
+            )
+            writer().addHabit(flexible, HabitInput("Weekly practice", date, frequency = weekly))
+            writer().saveReminder(flexible, reminders)
+            writer().setCompleted(flexible, today, true)
+            val mark = writer().snapshot().completions.single { it.habitId == flexible }
+            val focus = com.habitline.widget.FocusWidgets
+            for (target in listOf(weekly, monthly)) {
+                if (target == monthly) writer().updateHabit(flexible, HabitInput("Monthly practice", date, frequency = target))
+                assertTrue(controller().synchronize(scope, link, key).complete)
+                val onLaptop = control("tracker-habit", mapOf("id" to flexible))
+                assertEquals(1, onLaptop.get("completions").asInt)
+                assertEquals(10, onLaptop.get("xp").asInt)
+                val laptopTitle = "Laptop ${target.period.name.lowercase()} practice"
+                // This laptop-side edit captures a fresh record from SQLite using the normal serializer.
+                writeLaptop(flexible, laptopTitle)
+                assertTrue(controller().synchronize(scope, link, key).complete)
+                val after = writer().snapshot()
+                assertEquals(laptopTitle, phoneName(flexible))
+                assertEquals(target, after.latestSchedule(flexible)?.frequency)
+                assertEquals(mark, after.completions.single { it.habitId == flexible })
+                assertEquals(10, after.progress.events.filter { it.habitId == flexible }.sumOf { it.amount })
+                assertEquals(reminders, after.reminders[flexible]?.settings)
+                assertEquals(laptopTitle, focus.items("habit", after).single { it.id == flexible }.name)
+            }
+            control("tracker-write", mapOf("id" to flexible, "remove" to "true"))
+            assertTrue(controller().synchronize(scope, link, key).complete)
+            assertFalse(focus.items("habit", writer().snapshot()).any { it.id == flexible })
         } finally {
             db.close()
             context.deleteDatabase(file)

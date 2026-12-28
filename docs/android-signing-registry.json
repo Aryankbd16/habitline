@@ -17,6 +17,17 @@
       "artifact": "habitline-production-1.7-reminders-code9-50308549556-1",
       "apkSHA256": "93301f99d1198233bb275b9c5259d45dceee25da695e552909618fc919ab8a0d"
     },
+    "signedUpgradeBaseline": {
+      "package": "com.habitline",
+      "versionName": "1.8-evolution",
+      "versionCode": 10,
+      "commit": "8bf047b3d0b23c699d6619b44fc89aed9fbb038a",
+      "run": "52102215255",
+      "attempt": 1,
+      "artifactId": "17973458386",
+      "artifact": "habitline-upgrade-candidate-1.8-evolution-code10-52102215255-1",
+      "apkSHA256": "144f9e23816bb8595a41a73384016f43207b14c23fd3be6dc8ab3206cc59e8f6"
+    },
     "storeVerified": false,
     "restoredBackups": [],
     "verifiedRuns": []

@@ -52,8 +52,13 @@ data class ScheduleRevision(
     val startDate: String,
     val weekdayMask: Int,
     val points: Double,
-    val archived: Boolean = false
-)
+    val archived: Boolean = false,
+    val frequencyPeriod: String? = null,
+    val frequencyCount: Int? = null
+) {
+    val frequency: FrequencyTarget?
+        get() = frequencyPeriod?.let { FrequencyTarget(FrequencyPeriod.valueOf(it), requireNotNull(frequencyCount)) }
+}
 
 @Entity(
     tableName = "completions",

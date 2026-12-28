@@ -1,5 +1,5 @@
 import { addDays, todayStr } from './dateUtils.js'
-import { isHabitScheduledOn } from './schedule.js'
+import { isFlexibleFrequency, isHabitScheduledOn, scheduleOn } from './schedule.js'
 
 /**
  * IMPORTANT: This file is the single source of truth for every number shown
@@ -48,6 +48,7 @@ export function summarizeDay(habits, completions, date) {
   const done = completions.filter((completion) => completion.date === date)
   const doneIds = new Set(done.map((completion) => completion.habitId))
   const scheduled = habits.flatMap((habit) => {
+    if (isFlexibleFrequency(scheduleOn(habit, date).frequency)) return []
     if (!doneIds.has(habit.id) && !isHabitScheduledOn(habit, date)) return []
     const schedule = habit.scheduleHistory?.find((entry) => date < entry.until)
     return [{ ...habit, points: schedule?.points ?? habit.points }]
@@ -57,7 +58,8 @@ export function summarizeDay(habits, completions, date) {
     completed: scheduled.filter((habit) => doneIds.has(habit.id)).length,
     completion: completionPercent(scheduled, done),
     focus: focusScore(scheduled, done),
-    earned: pointsEarnedOnDate(scheduled, done),
+    earned: pointsEarnedOnDate(scheduled, done) + pointsEarnedOnDate(habits.filter(
+      (habit) => isFlexibleFrequency(scheduleOn(habit, date).frequency)), done),
     possible: pointsPossibleOnDate(scheduled, done),
   }
 }
@@ -84,7 +86,7 @@ export function periodProgress(habits, completions, dates) {
  * A day where the habit was not scheduled does not break the streak.
  */
 export function currentStreak(habit, completionDatesSet, asOfDate = todayStr()) {
-  if (habit.isArchived) return 0
+  if (habit.isArchived || isFlexibleFrequency(scheduleOn(habit, asOfDate).frequency)) return 0
   const start = earliestSchedule(habit, asOfDate)
   let streak = 0
   let cursor = asOfDate
@@ -95,6 +97,7 @@ export function currentStreak(habit, completionDatesSet, asOfDate = todayStr()) 
   }
 
   while (cursor >= start) {
+    if (isFlexibleFrequency(scheduleOn(habit, cursor).frequency)) break
     if (!completionDatesSet.has(cursor) && !isHabitScheduledOn(habit, cursor)) {
       cursor = addDays(cursor, -1)
       continue
@@ -130,7 +133,8 @@ function* streakProgress(habit, dates) {
   const done = new Set(dates)
   let length = 0
   for (let date = dates[0]; date <= dates.at(-1); date = addDays(date, 1)) {
-    if (done.has(date)) yield { date, length: ++length }
+    if (isFlexibleFrequency(scheduleOn(habit, date).frequency)) length = 0
+    else if (done.has(date)) yield { date, length: ++length }
     else if (isHabitScheduledOn(habit, date)) length = 0
   }
 }

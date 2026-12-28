@@ -10,6 +10,35 @@ from xml.etree import ElementTree
 import production_upgrade_smoke as smoke
 
 
+class UpgradePreservation(unittest.TestCase):
+    def test_flexible_export_checks_targets_and_preexisting_data(self):
+        original = dict(type="completion", data=dict(id="c", day="2021-04-02"))
+        new = dict(type="habit", data=dict(id="weekly", revisions=[dict(frequency="weekly_count", target=3, points=1)]))
+        exported = dict(type="habit", data=dict(id="weekly", revisions=[dict(frequency="weekly_count", target=3, points=1.0)]))
+        smoke.verify_flexible_export(("p", [original]), [new], ("p", [original, exported]))
+        with self.assertRaisesRegex(AssertionError, "Flexible schedule records"):
+            smoke.verify_flexible_export(("p", [original]), [new], ("p", [original]))
+        with self.assertRaisesRegex(AssertionError, "duplicated"):
+            smoke.verify_flexible_export(("p", [original]), [new], ("p", [original, original, exported]))
+
+    def test_every_record_and_the_profile_must_survive(self):
+        records = [
+            dict(type="habit", data=dict(id="a", reminderTime="07:13,18:47", reminderDays=42,
+                                        evolution=[dict(id="target-a")], revisions=[dict(frequency="weekly", days=42)])),
+            dict(type="completion", data=dict(id="c", day="2021-04-02", targetVersion="target-a", xp=10)),
+        ]
+        smoke.verify_restored(("profile", records), ("profile", list(reversed(records))))
+        with self.assertRaisesRegex(AssertionError, "profile ID"):
+            smoke.verify_restored(("profile", records), ("different", records))
+        for changed in (
+            records + [records[1]], records[:1],
+            [records[0], dict(type="completion", data=dict(records[1]["data"], day="2021-04-03"))],
+            [dict(type="habit", data=dict(records[0]["data"], reminderDays=127)), records[1]],
+        ):
+            with self.assertRaisesRegex(AssertionError, "missing, changed, or duplicated"):
+                smoke.verify_restored(("profile", records), ("profile", changed))
+
+
 class PairingTextEntry(unittest.TestCase):
     hint = "One-time pairing code from laptop Settings"
     value = "habitline-pair:v1:" + "Fixture-Value_123" * 12

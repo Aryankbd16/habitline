@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.habitline.upgradefixture">
+    <queries>
+        <package android:name="com.habitline" />
+    </queries>
+    <application android:label="Habitline upgrade fixture">
+        <activity android:name=".WidgetHostActivity" android:exported="true" />
+    </application>
+</manifest>

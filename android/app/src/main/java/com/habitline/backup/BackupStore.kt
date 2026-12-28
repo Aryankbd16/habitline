@@ -52,9 +52,15 @@ internal class BackupStore(
         val revisions = schedules.mapIndexed { i, row ->
             val from = row.effectiveFrom.takeUnless { i == 0 && it == EARLIEST && extra.get("unbounded")?.asBoolean == true }
             val flavor = flavors?.optional(row.id)
+            val frequency = when (row.frequency?.period) {
+                com.habitline.data.FrequencyPeriod.WEEK -> "weekly_count"
+                com.habitline.data.FrequencyPeriod.MONTH -> "monthly_count"
+                null -> if (row.weekdayMask == 127 && flavor != "weekly") "daily" else "weekly"
+            }
             jsonObject("id" to row.id, "from" to from, "start" to row.startDate, "days" to row.weekdayMask,
-                "frequency" to if (row.weekdayMask == 127 && flavor != "weekly") "daily" else "weekly",
-                "points" to row.points, "archived" to row.archived)
+                "frequency" to frequency, "points" to row.points, "archived" to row.archived).apply {
+                row.frequencyCount?.let { addProperty("target", it) }
+            }
         }
         val icon = habit.icon.takeUnless { it == DEFAULT_ICON && extra.get("unknownIcon")?.asBoolean == true }
         val updated = habit.updatedAt.takeUnless { extra.optional("unknownUpdatedAt") == it }
@@ -550,8 +556,15 @@ internal class BackupStore(
             d.text("description"), d.text("category"), d.text("priority"), d.optional("difficulty"), d.integer("reward"), d.optional("reminderTime"), d.get("evolution")?.toString())
         if (replace && tracker.habit(id)?.profileId == owner) tracker.update(habit) else tracker.insert(habit)
         val revisions = d.array("revisions").map { it.asJsonObject }
-        for (r in revisions) tracker.insert(ScheduleRevision(r.text("id"), id, r.optional("from") ?: EARLIEST, r.text("start"),
-            r.integer("days"), r.get("points").asDouble, r.bool("archived")))
+        for (r in revisions) {
+            val period = when (r.text("frequency")) {
+                "weekly_count" -> com.habitline.data.FrequencyPeriod.WEEK
+                "monthly_count" -> com.habitline.data.FrequencyPeriod.MONTH
+                else -> null
+            }
+            tracker.insert(ScheduleRevision(r.text("id"), id, r.optional("from") ?: EARLIEST, r.text("start"),
+                r.integer("days"), r.get("points").asDouble, r.bool("archived"), period?.name, r.optionalInt("target")))
+        }
         val flavor = jsonObject(*revisions.map { it.text("id") to it.text("frequency") }.toTypedArray())
         save(owner, "backup/provenance/habit/$id", jsonObject("habitType" to d.optional("habitType"),
             "unknownIcon" to (d.optional("icon") == null), "unknownUpdatedAt" to updated.takeIf { d.optional("updatedAt") == null },
@@ -627,7 +640,8 @@ internal class BackupStore(
                     "habit" -> {
                         require(!dao.hasReplicaDependents(id))
                         tracker.deleteHabit(id)
-                        for (key in listOf("reminder-weekdays", "reminder-delivered", "reminder-delivered-times", "reminder-action")) {
+                        for (key in listOf("reminder-weekdays", "reminder-delivered", "reminder-delivered-times",
+                            "reminder-action", REMINDER_LAST_MESSAGE)) {
                             tracker.deletePreference(owner, "$key/$id")
                         }
                     }
@@ -654,7 +668,7 @@ internal class BackupStore(
                     val mask = reminder?.let { tracker.preference(owner, "reminder-weekdays/$id")?.value?.toIntOrNull() }
                     val preserved = d.deepCopy().apply {
                         addProperty("reminderTime", reminder)
-                        if (mask != null) addProperty("reminderDays", mask)
+                        addProperty("reminderDays", mask)
                     }
                     if (current == owner) dao.clearHabitRevisions(owner, id)
                     rows += record.copy(data = preserved)

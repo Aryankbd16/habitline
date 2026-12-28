@@ -62,7 +62,7 @@
 
         <receiver android:name=".widget.SingleHabitWidget" android:exported="false" android:label="@string/widget_habit_label">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/focus_widget_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/individual_habit_widget_info" />
         </receiver>
 
         <receiver android:name=".widget.ActiveGoalWidget" android:exported="false" android:label="@string/widget_goal_label">

@@ -74,7 +74,9 @@ class HabitRepository(
         val habits = dao.habits().filter { it.profileId == owner }
         val preferences = dao.preferences(owner).associate { it.key to it.value }
         return TrackerSnapshot(
-            habits, dao.revisions(), dao.completionsOn(today.toString()),
+            habits, dao.revisions(), dao.completionsBetween(
+                minOf(FrequencyPeriod.WEEK.start(today), FrequencyPeriod.MONTH.start(today)).toString(), today.toString()
+            ),
             dao.widgets().associate { it.widgetId to it.habitId }, today,
             reminders = readReminders(habits, preferences)
         )
@@ -112,19 +114,30 @@ class HabitRepository(
         record(owner, "habit", id, "update", mapOf("habit" to saved, "reminderWeekdays" to settings?.weekdays))
     }
 
-    internal suspend fun deliverReminder(ticket: ReminderTicket, publish: (LocalHabit) -> Boolean) = db.withTransaction {
+    internal suspend fun deliverReminder(ticket: ReminderTicket, publish: (LocalHabit) -> Boolean) =
+        deliverSmartReminder(ticket) { habit, _ -> publish(habit) }
+
+    internal suspend fun deliverSmartReminder(ticket: ReminderTicket, publish: (LocalHabit, String) -> Boolean) = db.withTransaction {
         val owner = profile()
         val now = clock.instant().atZone(zone())
         val state = readNative(owner, now.toLocalDate())
-        if (!state.acceptsReminder(ticket, now)) return@withTransaction false
+        if (!state.canDeliverReminder(ticket, now)) return@withTransaction false
         val reminder = state.reminders.getValue(ticket.habitId)
         val through = reminder.through(ticket.slot)
         if (through != null && ticket.day <= through) return@withTransaction false
         val habit = state.habits.first { it.id == ticket.habitId }
-        if (!publish(habit)) return@withTransaction false
+        val progress = state.frequencyProgress(habit.id, ticket.day)
+        val slotIndex = reminder.settings.times.sorted().indexOf(ticket.slot)
+        val variant = if (progress == null) slotIndex else (ticket.day.toEpochDay() - progress.start.toEpochDay()).toInt() + slotIndex
+        val previouslyReminded = progress != null && reminder.deliveredThrough?.let { it in progress.start..ticket.day } == true
+        val historyKey = "$REMINDER_LAST_MESSAGE/${ticket.habitId}"
+        val message = reminderMessage(habit.name, habit.description, habit.category, now.toLocalTime(), progress,
+            variant, previouslyReminded, dao.preference(owner, historyKey)?.value) ?: return@withTransaction false
+        if (!publish(habit, message)) return@withTransaction false
         val slots = if (reminder.deliveredThrough == ticket.day) reminder.deliveredTimes else emptySet()
         saveNativePreference(owner, "reminder-delivered-times/${ticket.habitId}", (slots + ticket.slot).sorted().joinToString(","))
         saveNativePreference(owner, "$REMINDER_DELIVERED/${ticket.habitId}", ticket.day.toString())
+        saveNativePreference(owner, historyKey, message)
         true
     }
 
@@ -146,6 +159,14 @@ class HabitRepository(
         val today = localDate(clock.instant())
         if (!readNative(owner, today).acceptsWidgetMark(mark, limit)) return@withTransaction false
         setCompleted(mark.habit, mark.day, mark.desired)
+        true
+    }
+
+    internal suspend fun completeFromIndividualWidget(mark: WidgetMark, selection: () -> String?) = db.withTransaction {
+        val owner = profile()
+        val today = localDate(clock.instant())
+        if (!readNative(owner, today).acceptsIndividualMark(mark, selection())) return@withTransaction false
+        setCompleted(mark.habit, today, true)
         true
     }
 
@@ -177,7 +198,8 @@ class HabitRepository(
         )
         val revision = ScheduleRevision(
             uuid(), id, minOf(localDate(now), values.startDate).toString(), values.startDate.toString(),
-            values.weekdayMask, values.points
+            values.weekdayMask, values.points,
+            frequencyPeriod = values.frequency?.period?.name, frequencyCount = values.frequency?.count
         )
         val measured = values.initialVersion(id)?.let { habit.copy(evolution = listOf(it).encodeEvolution()) } ?: habit
         dao.insert(measured)
@@ -215,7 +237,8 @@ class HabitRepository(
             icon = values.icon, priority = values.priority, xpValue = values.xpValue
         )
         val revision = schedule.copy(
-            startDate = values.startDate.toString(), weekdayMask = values.weekdayMask, points = values.points
+            startDate = values.startDate.toString(), weekdayMask = values.weekdayMask, points = values.points,
+            frequencyPeriod = values.frequency?.period?.name, frequencyCount = values.frequency?.count
         )
         if (updated != old || revision != schedule) {
             val saved = updated.copy(updatedAt = now.toString())
@@ -429,6 +452,7 @@ class HabitRepository(
         dao.deletePreference(owner, "$REMINDER_DELIVERED/$id")
         dao.deletePreference(owner, "reminder-delivered-times/$id")
         dao.deletePreference(owner, "$REMINDER_ACTION/$id")
+        dao.deletePreference(owner, "$REMINDER_LAST_MESSAGE/$id")
         dao.insert(Deletion(uuid(), owner, "habit", id, stamp))
         record(owner, "habit", id, "delete", mapOf("id" to id))
     }

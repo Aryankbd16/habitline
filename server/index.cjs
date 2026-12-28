@@ -217,11 +217,22 @@ function validateHabit(habit) {
   if (!['low', 'medium', 'high'].includes(habit.priority) || typeof habit.isArchived !== 'boolean') throw invalid('Choose a valid priority and habit status.')
   if (habit.reminderTime !== null && !require('./portable-archive.cjs').validReminderTimes(habit.reminderTime)) throw invalid('Choose up to ten distinct reminder times.')
   const freq = habit.frequency
-  if (!object(freq) || (freq.type !== 'daily' && (freq.type !== 'weekly' || !Array.isArray(freq.days) ||
-    !freq.days.length || !freq.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)))) throw invalid('Choose daily or select at least one weekday.')
+  const limit = freq?.type === 'weekly_count' ? 7 : freq?.type === 'monthly_count' ? 31 : null
+  let frequency
+  if (limit !== null) {
+    if (!Number.isInteger(freq.target) || freq.target < 1 || freq.target > limit) throw invalid(`Enter a target from 1 to ${limit}.`)
+    frequency = { type: freq.type, target: freq.target }
+  } else if (freq?.type === 'daily') {
+    frequency = { type: 'daily' }
+  } else if (freq?.type === 'weekly' && Array.isArray(freq.days) && freq.days.length &&
+      freq.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)) {
+    frequency = { type: 'weekly', days: [...new Set(freq.days)].sort() }
+  } else {
+    throw invalid('Choose daily or select at least one weekday.')
+  }
   return {
     ...habit, name: habit.name.trim(), category: habit.category.trim(), description: habit.description.trim(),
-    frequency: freq.type === 'daily' ? { type: 'daily' } : { type: 'weekly', days: [...new Set(freq.days)].sort() },
+    frequency,
   }
 }
 

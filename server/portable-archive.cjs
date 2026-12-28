@@ -131,9 +131,14 @@ function validReminderTimes(value) {
     times.every(time => /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))
 }
 
-const revision = (v) => fields({
-  id, from: nullable(date), start: date, days: dayMask, frequency: enumOf('daily', 'weekly'), points, archived: boolean,
-}, v) && (v.frequency !== 'daily' || v.days === 127)
+const revision = (v) => {
+  const limit = v?.frequency === 'weekly_count' ? 7 : v?.frequency === 'monthly_count' ? 31 : null
+  return fields({
+    id, from: nullable(date), start: date, days: dayMask,
+    frequency: enumOf('daily', 'weekly', 'weekly_count', 'monthly_count'), points, archived: boolean,
+    ...(limit === null ? {} : { target: integer(1, limit) }),
+  }, v) && (v.frequency === 'weekly' || v.days === 127)
+}
 const commonTarget = {
   id, title: (v) => nonblank(v, 120), target: integer(1, 1000000), start: date, archivedOn: nullable(date),
 }

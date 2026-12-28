@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { useRef, useState } from 'react'
 import { BarChart3, Check, Flame, Link2 } from 'lucide-react'
 import { useHabits } from '../context/HabitsContext'
-import { frequencyLabel } from '../lib/schedule'
+import { frequencyLabel, frequencyProgress } from '../lib/schedule'
 import { currentStreak } from '../lib/calculations'
 import { todayStr } from '../lib/dateUtils'
 
@@ -37,6 +37,7 @@ export default function HabitCard({
   }
 
   const streak = completionDatesSet ? currentStreak(habit, completionDatesSet, date) : 0
+  const flexible = frequencyProgress(habit, completionDatesSet ?? [], date)
 
   return (
     <div
@@ -100,9 +101,9 @@ export default function HabitCard({
             +{habit.points} pts
           </span>
 
-          {!canComplete && (
+          {(!canComplete || flexible) && (
             <span className="text-xs font-semibold text-[var(--text-muted)]">
-              {habit.isArchived ? 'Archived' : frequencyLabel(habit.frequency)}
+              {habit.isArchived ? 'Archived' : flexible || frequencyLabel(habit.frequency)}
             </span>
           )}
 

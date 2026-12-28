@@ -58,7 +58,11 @@ class StorageTest {
         assertEquals(state, HabitRepository(context, db, clock, prefs).snapshot())
         assertEquals(raw, prefs.getString("habitline_store_json", null))
         assertEquals(0L, scalar("SELECT count(*) FROM xp_events"))
-        assertEquals(0L, scalar("SELECT count(*) FROM pragma_foreign_key_check"))
+        db.withTransaction {
+            db.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+                assertEquals(0, cursor.count)
+            }
+        }
         db.openHelper.readableDatabase.query("PRAGMA integrity_check").use { c ->
             assertTrue(c.moveToFirst())
             assertEquals("ok", c.getString(0))

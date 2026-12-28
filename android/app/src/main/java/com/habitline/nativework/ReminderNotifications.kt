@@ -36,7 +36,10 @@ internal class ReminderNotifications(private val context: Context) {
             manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    fun publish(habit: LocalHabit, ticket: ReminderTicket): Boolean {
+    fun publish(
+        habit: LocalHabit, ticket: ReminderTicket,
+        message: String = context.getString(R.string.reminder_notification_message)
+    ): Boolean {
         if (!available()) return false
         val action = Notification.Action.Builder(
             Icon.createWithResource(context, R.drawable.ic_reminder),
@@ -46,7 +49,8 @@ internal class ReminderNotifications(private val context: Context) {
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_reminder)
             .setContentTitle(habit.name)
-            .setContentText(context.getString(R.string.reminder_notification_message))
+            .setContentText(message)
+            .setStyle(Notification.BigTextStyle().bigText(message))
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(NativeIntents.habit(context, habit.id))

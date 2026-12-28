@@ -176,7 +176,7 @@ internal class PairingModel(context: Application) : AndroidViewModel(context) {
                     val link = local.link()?.takeIf { it.confirmed && it.profile == profile() }
                         ?: throw PairFailure("device_unavailable")
                     val key = local.deviceKey(create = false)
-                    if (adopt != null) replica.resolve(link,key,adopt)
+                    if (adopt != null) usingReplicaRefresh { replica.resolve(link,key,adopt) }
                     val conflict = replica.conflict(link,key,offset)
                     syncMutable.value = PairSyncUi(conflict = conflict, noConflicts = conflict == null)
                 }
@@ -192,9 +192,20 @@ internal class PairingModel(context: Application) : AndroidViewModel(context) {
         if (scope == null || recover || replica.checkpoint(scope) == null) {
             syncMutable.value = PairSyncUi(review = replica.preview(link,key,recovery = scope != null))
         } else {
-            syncMutable.value = PairSyncUi(result = replica.synchronize(scope,link,key),
-                lastSuccess = replica.checkpoint(scope)?.lastSuccessAt ?: status.get("lastSuccessAt")?.takeUnless { it.isJsonNull }?.asString)
-            com.habitline.nativework.NativeWork.request(getApplication())
+            usingReplicaRefresh {
+                syncMutable.value = PairSyncUi(result = replica.synchronize(scope,link,key),
+                    lastSuccess = replica.checkpoint(scope)?.lastSuccessAt ?: status.get("lastSuccessAt")?.takeUnless { it.isJsonNull }?.asString)
+            }
+        }
+    }
+
+    // A page or a conflict resolution can commit before the later network acknowledgment.
+    private suspend fun usingReplicaRefresh(block: suspend () -> Unit) {
+        try {
+            block()
+        } finally {
+            runCatching { com.habitline.nativework.NativeWork.request(getApplication()) }
+                .onFailure { android.util.Log.w("HabitlineNative", "Could not request refresh after sync", it) }
         }
     }
 

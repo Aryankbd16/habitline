@@ -69,10 +69,17 @@ internal object FocusWidgets {
             "habit" -> state.habits.filter { state.latestSchedule(it.id)?.archived == false }.map { habit ->
                 val completed = state.isDone(habit.id)
                 val scheduled = state.schedule(habit.id).scheduledOn(state.today)
-                val status = when { completed -> "Completed today"; scheduled -> "Due today"; else -> "Off schedule today" }
+                val frequency = state.frequencyProgress(habit.id)
+                val status = when {
+                    completed -> "Completed today"
+                    frequency != null -> if (frequency.achieved) "Target achieved" else "${frequency.remaining} remaining"
+                    scheduled -> "Due today"
+                    else -> "Off schedule today"
+                }
                 val target = habit.versionOn(day)?.label
                 FocusItem(habit.id, habit.name, listOfNotNull(status, target).joinToString(" · "),
-                    "Streak · ${state.streak(habit.id)} days", if (completed) 100 else 0)
+                    frequency?.let { "${it.completed} of ${it.target.count}" } ?: "Streak · ${state.streak(habit.id)} days",
+                    frequency?.percent ?: if (completed) 100 else 0)
             }
             "goal" -> state.progress.goals.mapNotNull { goal ->
                 val progress = calculator.goal(goal)
@@ -101,6 +108,10 @@ internal object FocusWidgets {
                 .setData(Uri.Builder().scheme("habitline").authority("configure-focus").appendPath(id.toString()).build())
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             val choose = PendingIntent.getActivity(context, 0, config, PendingIntent.FLAG_IMMUTABLE)
+            if (kind == "habit") {
+                manager.updateAppWidget(id, IndividualHabitViews(context).render(id, selected, state, choose))
+                continue
+            }
             val views = RemoteViews(context.packageName, R.layout.widget_focus)
             views.setTextViewText(R.id.focus_kind, "Habitline · " + kind.replaceFirstChar { it.uppercase() })
             views.setTextViewText(R.id.focus_name, item?.name ?: if (state == null) "Data unavailable" else "Select a $kind")
@@ -111,8 +122,7 @@ internal object FocusWidgets {
             views.setViewVisibility(R.id.focus_progress, if (item == null) View.GONE else View.VISIBLE)
             views.setProgressBar(R.id.focus_progress, 100, item?.percent ?: 0, false)
             views.setOnClickPendingIntent(R.id.focus_kind, choose)
-            val open = when { item == null -> choose; kind == "habit" -> NativeIntents.habit(context, item.id)
-                else -> NativeIntents.target(context, kind, item.id) }
+            val open = if (item == null) choose else NativeIntents.target(context, kind, item.id)
             views.setOnClickPendingIntent(R.id.focus_root, open)
             manager.updateAppWidget(id, views)
         }
