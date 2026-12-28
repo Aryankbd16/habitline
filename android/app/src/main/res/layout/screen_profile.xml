@@ -95,20 +95,21 @@
             </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Stats Bento Grid -->
+        <!-- Stats Strip -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
+            android:baselineAligned="false"
             android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Habitline.Card.Elevated"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                app:cardCornerRadius="16dp">
+                app:cardCornerRadius="12dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -118,28 +119,32 @@
 
                     <TextView
                         style="@style/Habitline.Label"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
                         android:text="@string/profile_stats_habits" />
 
                     <TextView
                         android:id="@+id/profile_stat_habits"
                         style="@style/Habitline.Metric"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:textColor="@color/accent_indigo"
-                        android:text="0" />
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="0"
+                        android:textColor="@color/app_text" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Habitline.Card.Elevated"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="3dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                app:cardCornerRadius="16dp">
+                app:cardCornerRadius="12dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -149,28 +154,31 @@
 
                     <TextView
                         style="@style/Habitline.Label"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
                         android:text="@string/profile_stats_completions" />
 
                     <TextView
                         android:id="@+id/profile_stat_completions"
                         style="@style/Habitline.Metric"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:textColor="@color/accent_teal"
-                        android:text="0" />
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="0"
+                        android:textColor="@color/app_success" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Habitline.Card.Elevated"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                app:cardCornerRadius="16dp">
+                app:cardCornerRadius="12dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -180,16 +188,20 @@
 
                     <TextView
                         style="@style/Habitline.Label"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
                         android:text="@string/profile_stats_streak" />
 
                     <TextView
                         android:id="@+id/profile_stat_streak"
                         style="@style/Habitline.Metric"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
                         android:text="0d"
                         android:textColor="@color/app_primary" />
                 </LinearLayout>
@@ -202,6 +214,7 @@
             style="@style/Habitline.Button.Outlined"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
             android:text="@string/profile_settings" />
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/profile_form"

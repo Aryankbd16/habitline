@@ -6,6 +6,7 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -73,7 +74,7 @@ internal fun Context.colorRes(@ColorRes id: Int): Int = getColor(id)
 internal fun Context.makeCard(
     elevated: Boolean = false,
     accent: Boolean = false,
-    radiusDp: Int = 20,
+    radiusDp: Int = 14,
     paddingDp: Int = 16
 ): Pair<MaterialCardView, LinearLayout> {
     val card = MaterialCardView(this).apply {
@@ -153,7 +154,11 @@ internal fun Context.makeStatTile(
     @ColorRes accentColorRes: Int = R.color.app_primary,
     @ColorRes accentSoftRes: Int = R.color.app_primary_soft
 ): MaterialCardView {
-    val (card, inner) = makeCard(elevated = true, radiusDp = 18, paddingDp = 14)
+    val (card, inner) = makeCard(elevated = true, radiusDp = 12, paddingDp = 12)
+    inner.layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+    )
     val header = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -162,26 +167,31 @@ internal fun Context.makeStatTile(
         text = label
         setTextAppearance(R.style.Habitline_Label)
         maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
     }
-    header.addView(labelView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    header.addView(labelView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+        if (iconRes != null) marginEnd = dpPx(6)
+    })
     if (iconRes != null) {
         val badge = ImageView(this).apply {
             setImageResource(iconRes)
             imageTintList = ColorStateList.valueOf(colorRes(accentColorRes))
-            val p = dpPx(6)
+            val p = dpPx(5)
             setPadding(p, p, p, p)
             background = GradientDrawable().apply {
-                cornerRadius = dpPx(10).toFloat()
+                cornerRadius = dpPx(8).toFloat()
                 setColor(colorRes(accentSoftRes))
             }
         }
-        header.addView(badge, LinearLayout.LayoutParams(dpPx(28), dpPx(28)))
+        header.addView(badge, LinearLayout.LayoutParams(dpPx(24), dpPx(24)))
     }
     inner.addView(header)
 
     val valueView = TextView(this).apply {
         text = value
         setTextAppearance(R.style.Habitline_Metric)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
         if (accentColorRes != R.color.app_primary) {
             setTextColor(colorRes(accentColorRes))
         }
@@ -193,12 +203,49 @@ internal fun Context.makeStatTile(
         val subView = TextView(this).apply {
             text = subtitle
             setTextAppearance(R.style.Habitline_Caption)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dpPx(2), 0, 0)
         }
         inner.addView(subView)
     }
     return card
+}
+
+internal fun Context.makeEqualKpiGrid(tiles: List<MaterialCardView>, gapDp: Int = 8): LinearLayout {
+    val columns = if (resources.configuration.screenWidthDp >= 600) 4 else 2
+    val gap = dpPx(gapDp)
+    val grid = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+    }
+    tiles.chunked(columns).forEachIndexed { rowIndex, rowTiles ->
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            baselineAligned = false
+        }
+        rowTiles.forEachIndexed { colIndex, tile ->
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                if (colIndex < rowTiles.lastIndex) marginEnd = gap
+            }
+            row.addView(tile, lp)
+        }
+        // Keep column proportions identical if a final row has fewer than `columns` tiles
+        for (missing in rowTiles.size until columns) {
+            val spacer = View(this)
+            val lp = LinearLayout.LayoutParams(0, 1, 1f).apply {
+                if (missing < columns - 1) marginEnd = gap
+            }
+            row.addView(spacer, lp)
+        }
+        grid.addView(
+            row,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (rowIndex > 0) topMargin = gap
+            }
+        )
+    }
+    return grid
 }
 
 internal fun Context.makeProgressMeter(percent: Int, @ColorRes indicatorColorRes: Int = R.color.app_primary): LinearProgressIndicator {
@@ -238,7 +285,7 @@ internal fun Context.makeEmptyStateCard(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ): MaterialCardView {
-    val (card, inner) = makeCard(elevated = false, radiusDp = 22, paddingDp = 24)
+    val (card, inner) = makeCard(elevated = false, radiusDp = 16, paddingDp = 24)
     inner.gravity = Gravity.CENTER_HORIZONTAL
 
     val iconHolder = ImageView(this).apply {
@@ -247,7 +294,7 @@ internal fun Context.makeEmptyStateCard(
         val p = dpPx(14)
         setPadding(p, p, p, p)
         background = GradientDrawable().apply {
-            cornerRadius = dpPx(18).toFloat()
+            cornerRadius = dpPx(12).toFloat()
             setColor(colorRes(R.color.app_primary_soft))
             setStroke(dpPx(1), colorRes(R.color.app_primary_border))
         }
@@ -273,7 +320,7 @@ internal fun Context.makeEmptyStateCard(
         val btn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonStyle).apply {
             text = actionLabel
             setAllCaps(false)
-            cornerRadius = dpPx(14)
+            cornerRadius = dpPx(10)
             minHeight = dpPx(48)
             backgroundTintList = ColorStateList.valueOf(colorRes(R.color.app_primary))
             setTextColor(colorRes(R.color.app_on_primary))

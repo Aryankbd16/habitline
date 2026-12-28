@@ -42,7 +42,7 @@
                 android:insetBottom="0dp"
                 android:minHeight="48dp"
                 android:text="@string/active"
-                app:cornerRadius="12dp" />
+                app:cornerRadius="8dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/archived_habits"
@@ -54,7 +54,7 @@
                 android:insetBottom="0dp"
                 android:minHeight="48dp"
                 android:text="@string/archived"
-                app:cornerRadius="12dp" />
+                app:cornerRadius="8dp" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
