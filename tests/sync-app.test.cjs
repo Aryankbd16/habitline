@@ -158,6 +158,21 @@ test('the laptop app journals its actual tracker requests and backup merges and 
   assert.ok(operations.some(op => op.entity === 'habit' && op.id === history.habitId && op.kind === 'update' &&
     op.record.data.evolution.at(-1).id === newTarget.id))
   assert.ok(operations.some(op => op.entity === 'completion' && op.id === completion.id && op.record.data.targetVersion === newTarget.id))
+  const beforeEdit = operations.find(op => op.entity === 'habit' && op.id === id && op.kind === 'create')
+  const phoneEdit = {
+    ...beforeEdit, operationId: randomUUID(), kind: 'update', base: 1, baseOperationId: beforeEdit.operationId,
+    record: { ...beforeEdit.record, data: { ...beforeEdit.record.data, name: 'Phone edit' } },
+  }
+  assert.equal(store.push(identity, { ...frame, operations: [phoneEdit] }).receipts[0].outcome, 'conflict')
+  const conflictsPath = '/sync/' + device + '/conflicts'
+  const reviewResponse = await request(conflictsPath)
+  assert.equal(reviewResponse.status, 200)
+  const { conflict } = await reviewResponse.json()
+  assert.equal(conflict.candidate.record.data.name, 'Phone edit')
+  assert.equal(conflict.authority.operation.record.data.name, 'Desktop edit')
+  assert.equal(conflict.resolvable, true)
+  assert.equal((await request(conflictsPath + '?offset=-1')).status, 400)
+  assert.equal((await request('/sync/' + randomUUID() + '/conflicts')).status, 403)
   assert.deepEqual(db.pragma('foreign_key_check'),[])
   assert.equal(db.pragma('quick_check',{ simple: true }),'ok')
 })

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs')
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { once } = require('node:events')
@@ -167,6 +167,13 @@ async function main() {
     pending.set(id, { resolve, reject })
     socket.send(JSON.stringify({ id, method, params }))
   })
+  async function screenshot(name) {
+    const folder = process.env.HABITLINE_SCREENSHOT_DIR
+    if (!folder) return
+    const { data } = await call('Page.captureScreenshot', { format: 'png' })
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, name + '.png'), Buffer.from(data, 'base64'))
+  }
   const evaluate = async (expression) => {
     const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description)
@@ -642,6 +649,105 @@ async function main() {
       assert.equal(await evaluate("document.body.innerText.includes('Waiting for Android to connect.')"),false)
     } finally {
       db.close()
+    }
+    if (mode.length) {
+      await waitFor(() => evaluate('!!navigator.serviceWorker.controller'), 'production service worker')
+      await call('Browser.setPermission', { permission: { name: 'notifications' }, setting: 'denied', origin: site })
+      await evaluate("window.dispatchEvent(new Event('focus'))")
+      await appear('Notifications are blocked')
+      await call('Browser.setPermission', { permission: { name: 'notifications' }, setting: 'granted', origin: site })
+      await evaluate("window.dispatchEvent(new Event('focus'))")
+      await click('Enable browser reminders')
+      await click('Dashboard', 'a')
+      await create('Reminder test habit', 'General')
+      await click('Edit Reminder test habit')
+      await click('Add Reminder Time')
+      await fill('input[type=time]', '00:00')
+      await click('Save changes')
+      const reminder = await evaluateFn(async (name) => {
+        const tracker = await (await fetch('/api/tracker')).json()
+        const habit = tracker.habits.find((row) => row.name === name)
+        return { account: tracker.account, habitId: habit.id }
+      }, 'Reminder test habit')
+      const notifications = () => evaluateFn(async (habitId) => {
+        const worker = await navigator.serviceWorker.getRegistration()
+        return (await worker.getNotifications()).filter((entry) => entry.data?.habitId === habitId)
+          .map((entry) => ({ tag: entry.tag, title: entry.title, data: entry.data }))
+      }, reminder.habitId)
+      const shown = await waitFor(async () => {
+        await evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        const entries = await notifications()
+        return entries.length ? entries : null
+      }, 'reminder displayed')
+      assert.equal(shown.length, 1)
+      assert.equal(shown[0].title, 'Habitline')
+      await evaluateFn(async (tag) => {
+        const worker = await navigator.serviceWorker.getRegistration()
+        for (const entry of await worker.getNotifications({ tag })) entry.close()
+      }, shown[0].tag)
+      await call('Page.reload')
+      await appear('Reminder test habit')
+      await evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+      assert.deepEqual(await notifications(), [])
+      await click('Edit Reminder test habit')
+      const minute = await evaluate("new Date().toTimeString().slice(0, 5)")
+      await fill('input[type=time]', minute === '00:00' ? '00:01' : minute)
+      await click('Save changes')
+      if (minute !== '00:00') await waitFor(async () => (await notifications()).length === 1, 'rescheduled reminder')
+      // A notification click creates a private, one-use action in IndexedDB.
+      // Inject that handoff because CDP cannot click a Windows OS notification.
+      const token = randomUUID()
+      await evaluateFn((ticket) => new Promise((resolve, reject) => {
+        const open = indexedDB.open('habitline-web-device')
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          const transaction = db.transaction('reminderActions', 'readwrite')
+          transaction.objectStore('reminderActions').add(ticket)
+          transaction.oncomplete = () => { db.close(); resolve() }
+          transaction.onerror = () => { db.close(); reject(transaction.error) }
+        }
+      }), { token, ...reminder, date: shown[0].data.date })
+      const action = new URLSearchParams({ reminder: token })
+      await call('Page.navigate', { url: site + '/?' + action })
+      await waitFor(() => evaluate("!!document.querySelector('[aria-label=\"Mark Reminder test habit as not done\"]')"), 'notification action completion')
+      await waitFor(async () => (await notifications()).length === 0, 'notifications cancelled after completion')
+      await call('Page.navigate', { url: site + '/?' + action })
+      await appear('This reminder has expired or the habit is unavailable.')
+      const countMarks = (name) => evaluateFn(async (habitName) => {
+        const data = await (await fetch('/api/tracker')).json()
+        const habit = data.habits.find(row => row.name === habitName)
+        return data.completions.filter(row => row.habitId === habit.id).length
+      }, name)
+      assert.equal(await countMarks('Reminder test habit'), 1)
+      console.log('PWA permission, notification deduplication, cancellation and action routing passed')
+      await click('Settings', 'a')
+      await appear('Turn off browser reminders')
+      await evaluateFn(() => [...document.querySelectorAll('h3')].find((heading) => heading.textContent === 'Browser reminders')
+        .scrollIntoView({ behavior: 'instant', block: 'center' }))
+      await screenshot('browser-reminders')
+      await click('Dashboard', 'a')
+
+      await create('Offline recovery habit', 'General')
+      await call('Network.enable')
+      const network = (offline) => call('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+      await network(true)
+      await call('Page.reload')
+      await appear('Offline mode')
+      await click('Mark Offline recovery habit as done')
+      await appear('1 completion change awaiting confirmation')
+      await call('Page.reload')
+      await appear('1 completion change awaiting confirmation')
+      await screenshot('offline-completion')
+      await click('Progress', 'a')
+      await appear('View personal challenges')
+      await click('View personal challenges')
+      await appear('Personal challenges')
+      await click('Dashboard', 'a')
+      await network(false)
+      await waitFor(() => evaluate("!!document.querySelector('[aria-label=\"Mark Offline recovery habit as not done\"]')"), 'replayed offline completion')
+      assert.equal(await countMarks('Offline recovery habit'), 1)
+      console.log('Offline shell, tracker snapshot, persistent outbox and recovery passed')
     }
     assert.deepEqual(exceptions, [])
     console.log('Browser workflows passed')

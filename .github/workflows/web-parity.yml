@@ -1,0 +1,67 @@
+name: Web parity checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify the tested commit
+        env:
+          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm ci --prefix web
+      - name: Run API, legacy database, backup, sync and web logic tests
+        run: |
+          fixtures="$RUNNER_TEMP/habitline-web-fixtures"
+          node tests/fixtures/seed-legacy-databases.cjs "$fixtures"
+          export HABITLINE_TEST_SOURCE="$fixtures/legacy.db"
+          export HABITLINE_PHASE4_TEST_SOURCE="$fixtures/before-phase4.db"
+          node --test tests/*.test.cjs
+      - name: Lint web source
+        run: npm --prefix web run lint
+      - name: Build the production PWA
+        run: npm --prefix web run build
+      - name: Prepare the installed Edge sandbox
+        run: |
+          sandbox=/opt/microsoft/msedge/msedge-sandbox
+          package=microsoft-edge-stable
+          [[ -f "$sandbox" && ! -L "$sandbox" ]]
+          dpkg-query -L "$package" | grep -Fx "$sandbox" > /dev/null
+          checksum=$(dpkg-query --control-show "$package" md5sums | awk -v file="${sandbox#/}" '$2 == file { print $1 }')
+          [[ "$checksum" =~ ^[a-f0-9]{32}$ ]]
+          printf '%s  %s\n' "$checksum" "$sandbox" | md5sum --check
+          if [[ "$(stat -c '%u:%g %a' "$sandbox")" != '0:0 4755' ]]; then
+            sudo chown root:root "$sandbox"
+            sudo chmod 4755 "$sandbox"
+          fi
+          [[ -x "$sandbox" && "$(stat -c '%u:%g %a' "$sandbox")" == '0:0 4755' ]]
+      - name: Run Edge regressions against the production PWA
+        run: |
+          export EDGE_EXE=$(command -v microsoft-edge)
+          export HABITLINE_SCREENSHOT_DIR="$RUNNER_TEMP/habitline-screenshots"
+          "$EDGE_EXE" --version
+          node tests/stage2-browser.cjs --preview
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habitline-browser-screenshots
+          path: ${{ runner.temp }}/habitline-screenshots

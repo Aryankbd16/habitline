@@ -1,5 +1,6 @@
-import { addDays, dayOfWeek, startOfMonth, todayStr, parseDateStr } from './dateUtils.js'
+import { addDays, startOfMonth, todayStr, parseDateStr } from './dateUtils.js'
 import { summarizeDay, currentStreak, longestStreak } from './calculations.js'
+import { mondayOf, targetProgress } from './schedule.js'
 
 export function datesBetween(start, end) {
   const dates = []
@@ -9,7 +10,7 @@ export function datesBetween(start, end) {
 
 export function calendarPeriod(today, unit, offset = 0) {
   if (unit === 'week') {
-    const start = addDays(today, -((dayOfWeek(today) + 6) % 7) + offset * 7)
+    const start = addDays(mondayOf(today), offset * 7)
     return datesBetween(start, addDays(start, 6)).filter((date) => date <= today)
   }
   const month = parseDateStr(startOfMonth(today))
@@ -37,13 +38,16 @@ export function createProgress(habits, completions, today) {
   }
   const cache = new Map()
   function day(date) {
-    if (!cache.has(date)) cache.set(date, summarizeDay(habits, byDate.get(date) || [], date))
+    // Android analytics includes recorded opportunities even when the habit
+    // has no fixed schedule on that day. Today's fixed obligations stay separate.
+    if (!cache.has(date)) cache.set(date, summarizeDay(habits, byDate.get(date) || [], date, { includeLoggedOpportunities: true }))
     return cache.get(date)
   }
 
   function period(dates, habitId) {
     let scheduled = 0
     let completed = 0
+    let logged = 0
     let points = 0
     let missed = 0
     const daily = []
@@ -55,11 +59,13 @@ export function createProgress(habits, completions, today) {
       const earned = habitId ? (summary.done.find((record) => record.habitId === habitId)?.pointsEarned ?? done[0]?.points ?? 0) : summary.earned
       scheduled += eligible.length
       completed += done.length
+      const activity = habitId ? Number(summary.doneIds.has(habitId)) : summary.done.length
+      logged += activity
       points += earned
       if (date < today) missed += eligible.length - done.length
-      daily.push({ date, scheduled: eligible.length, completed: done.length, rate: eligible.length ? done.length / eligible.length * 100 : null, points: earned, focus: habitId ? (eligible[0]?.points ? (done.length ? 100 : 0) : null) : summary.possible ? summary.focus : null })
+      daily.push({ date, scheduled: eligible.length, completed: done.length, logged: activity, rate: eligible.length ? done.length / eligible.length * 100 : null, points: earned, focus: habitId ? (eligible[0]?.points ? (done.length ? 100 : 0) : null) : summary.possible ? summary.focus : null })
     }
-    return { scheduled, completed, points, missed, daily, rate: scheduled ? completed / scheduled * 100 : null }
+    return { scheduled, completed, logged, points, missed, daily, rate: scheduled ? completed / scheduled * 100 : null }
   }
 
   const first = [today, ...byDate.keys(), ...habits.flatMap((habit) => [
@@ -71,5 +77,5 @@ export function createProgress(habits, completions, today) {
     const dates = byHabit.get(habit.id).sort()
     return [habit.id, { current: currentStreak(habit, new Set(dates), today), longest: longestStreak(habit, dates) }]
   }))
-  return { period, lifetime, streaks }
+  return { period, lifetime, streaks, target: (habit, date = today) => targetProgress(habit, byHabit.get(habit.id) || [], date) }
 }

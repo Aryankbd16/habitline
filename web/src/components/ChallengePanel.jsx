@@ -10,7 +10,7 @@ const load = () => Promise.all([social('/challenges?' + timeQuery()), social('/f
 export default function ChallengePanel() {
   const resource = useResource(load)
   const [listing, friends, groups] = resource.data || []
-  const { habits } = useHabits()
+  const { habits, snapshotError, personalChallenges, reload } = useHabits()
   const today = useToday()
   const [draft, setDraft] = useState(null)
   const [inviteFor, setInviteFor] = useState(null)
@@ -40,9 +40,10 @@ export default function ChallengePanel() {
     })
   }
   const send = (path, method, body) =>
-    resource.run(() =>
-      social('/challenges' + path, method, body === undefined ? undefined : { ...body, timeZone: timezone() })
-    )
+    resource.run(async () => {
+      await social('/challenges' + path, method, body === undefined ? undefined : { ...body, timeZone: timezone() })
+      await reload()
+    })
   async function save(event) {
     event.preventDefault()
     const path = draft.id ? '/' + draft.id : ''
@@ -54,6 +55,13 @@ export default function ChallengePanel() {
         : await send(path, draft.id ? 'PATCH' : 'POST', { ...draft, target: Number(draft.target) })
     if (saved) setDraft(null)
   }
+
+  if (snapshotError) return <section className={panel}>
+    <h2 className="text-xl font-bold">Personal challenges</h2>
+    {personalChallenges.length ? <ul className="space-y-1">
+      {personalChallenges.map((item) => <li key={item.id}>{item.title} · {item.value}/{item.target}{item.complete ? ' · Complete' : ''}</li>)}
+    </ul> : <p>No personal challenges in the saved tracker.</p>}
+  </section>
 
   return (
     <div className="space-y-6">

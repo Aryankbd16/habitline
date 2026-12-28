@@ -145,9 +145,10 @@ module.exports = function installProgress({ app, db, requireUser, invalid, valid
     res.status(existing ? 200 : 201).json({ goal: result })
   }
 
+  const listGoals = (userId, today) => goalsFor.all(userId).map((goal) => goalOut(goal, today))
   app.get('/api/goals', requireUser, (req, res) => {
     const today = localToday(req.query.timeZone)
-    res.json({ goals: goalsFor.all(req.userId).map((goal) => goalOut(goal, today)) })
+    res.json({ goals: listGoals(req.userId, today) })
   })
   app.post('/api/goals', requireUser, (req, res) => writeGoal(req, res))
   app.patch('/api/goals/:goalId', requireUser, (req, res) => {
@@ -167,5 +168,5 @@ module.exports = function installProgress({ app, db, requireUser, invalid, valid
       FROM milestones WHERE user_id = ? ORDER BY earned_on DESC, kind, subject_id`).all(req.userId) })
   })
 
-  return { syncHabit }
+  return { syncHabit, listGoals }
 }

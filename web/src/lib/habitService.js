@@ -29,22 +29,6 @@ export async function deleteHabitPermanently(habitId) {
   await api(`/habits/${encodeURIComponent(habitId)}`, { method: 'DELETE' })
 }
 
-export async function getUserHabits() {
-  return (await api('/habits')).habits
-}
-
-export async function getAllCompletions() {
-  return (await api('/completions')).completions
-}
-
-export async function setCompletion(habitId, date, completed) {
-  return api('/completions', { method: 'PUT', body: { habitId, date, completed, timeZone: timeZone() } })
-}
-
-export async function getHabitRelationships() {
-  return (await api('/habit-relationships')).relationships
-}
-
 export async function createHabitRelationship(habitId, relatedHabitId, relationshipType) {
   const { relationship } = await api('/habit-relationships', { method: 'POST', body: { habitId, relatedHabitId, relationshipType } })
   return relationship

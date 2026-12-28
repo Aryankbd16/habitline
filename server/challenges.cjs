@@ -30,6 +30,10 @@ module.exports = function installChallenges({ app, db, requireUser, invalid, val
   const membership = db.prepare('SELECT * FROM challenge_members WHERE challenge_id=? AND user_id=?')
   const ownedHabit = db.prepare('SELECT * FROM habits WHERE id=? AND user_id=?')
   const members = db.prepare('SELECT * FROM challenge_members WHERE challenge_id=?')
+  const personalMembers = db.prepare(`
+    SELECT m.* FROM challenge_members m JOIN challenges c ON c.id=m.challenge_id
+    WHERE m.user_id=? AND c.owner_id=m.user_id AND c.scope='personal'
+  `)
   const enroll = db.prepare('INSERT INTO challenge_members VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING')
   const recordRows = db.prepare(`
     SELECT c.habit_id,c.date FROM challenge_habits h JOIN completions c ON c.habit_id=h.habit_id AND c.user_id=h.user_id
@@ -196,5 +200,8 @@ module.exports = function installChallenges({ app, db, requireUser, invalid, val
     res.status(204).end()
   })
 
-  return { sync }
+  return {
+    sync,
+    listPersonal: (userId, today) => personalMembers.all(userId).map((mine) => out(challenge.get(mine.challenge_id), mine, today)),
+  }
 }

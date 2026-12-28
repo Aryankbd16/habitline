@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
+import { useHabits } from '../context/HabitsContext'
 import { api } from '../lib/api'
 import { social, timeQuery, useResource } from '../lib/community'
 import { shareAward } from '../lib/shareAward'
@@ -55,6 +56,14 @@ function Overview({ openChallenges }) {
   const resource = useResource(loadOverview)
   const [notice, setNotice] = useState('')
   const [game, challenges] = resource.data || []
+  const { snapshotError, rewards, achievements } = useHabits()
+  if (snapshotError && rewards) return <section className={panel}>
+    <h2 className="text-xl font-bold">Level {rewards.level} · {rewards.xp} XP</h2>
+    {achievements.length > 0 && <ul className="space-y-1">
+      {achievements.map((award) => <li key={award.kind + '/' + award.subjectId}>{award.earnedOn} · {award.title}</li>)}
+    </ul>}
+    <button type="button" className={action} onClick={openChallenges}>View personal challenges</button>
+  </section>
   return (
     <>
       <ResourceStatus resource={resource} />

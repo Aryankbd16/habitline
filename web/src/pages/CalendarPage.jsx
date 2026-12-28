@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useHabits } from '../context/HabitsContext'
 import { summarizeDay } from '../lib/calculations'
 import { useToday } from '../lib/useToday'
@@ -10,9 +11,13 @@ import { CalendarDays, Check, X } from 'lucide-react'
 export default function CalendarPage() {
   const { habits, completions } = useHabits()
   const today = useToday()
+  const [query] = useSearchParams()
+  const requested = query.get('date')
+  const initialDate = /^\d{4}-\d\d-\d\d$/.test(requested) && requested <= today &&
+    Number.isFinite(Date.parse(requested)) ? requested : today
   const [chosenDate, setSelectedDate] = useState(null)
-  const selectedDate = chosenDate || today
-  const [selectedHabitId, setSelectedHabitId] = useState('all')
+  const selectedDate = chosenDate || initialDate
+  const [selectedHabitId, setSelectedHabitId] = useState(() => habits.some(({ id }) => id === query.get('habit')) ? query.get('habit') : 'all')
 
   const completionsByDate = useMemo(() => {
     const map = new Map()
@@ -25,18 +30,20 @@ export default function CalendarPage() {
 
   const summary = (date) => summarizeDay(habits, completionsByDate.get(date) || [], date)
   const dayStatus = (date) => {
-    const { scheduled, completed } = summary(date)
-    if (!scheduled.length) return 'none'
+    const { scheduled, completed, done } = summary(date)
+    if (!scheduled.length) return done.length ? 'completed' : 'none'
     if (completed === scheduled.length) return 'completed'
-    if (completed) return 'partial'
+    if (done.length) return 'partial'
     return date === today ? 'none' : 'missed'
   }
   const overallIntensity = (date) => {
-    const { completion } = summary(date)
-    return completion === 0 ? 0 : completion < 50 ? 1 : completion < 100 ? 2 : 3
+    const { completion, done } = summary(date)
+    return completion === 0 ? Number(done.length > 0) : completion < 50 ? 1 : completion < 100 ? 2 : 3
   }
   const habitIntensity = (habitId) => (date) => summary(date).doneIds.has(habitId) ? 3 : 0
-  const { scheduled: selectedDayHabits, done: selectedDayCompletions, doneIds: selectedDayDone, completed, completion, earned } = summary(selectedDate)
+  const { scheduled, done: selectedDayCompletions, doneIds: selectedDayDone, completed, completion, earned } = summary(selectedDate)
+  const scheduledIds = new Set(scheduled.map(({ id }) => id))
+  const selectedDayHabits = [...scheduled, ...habits.filter(({ id }) => selectedDayDone.has(id) && !scheduledIds.has(id))]
 
   return (
     <div className="space-y-8 animate-rise">
@@ -65,7 +72,7 @@ export default function CalendarPage() {
             )}
           </div>
           <span className="text-xs font-mono-num font-bold text-[var(--text-muted)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 rounded-xl border border-[var(--border-color)] self-start sm:self-auto">
-            {completed} of {selectedDayHabits.length} done · {completion}% · {earned} pts
+            {completed} of {scheduled.length} done · {selectedDayCompletions.length} logged · {scheduled.length ? completion + '%' : '—'} · {earned} pts
           </span>
         </div>
 
@@ -75,15 +82,19 @@ export default function CalendarPage() {
           </p>
         ) : (
           <ul className="divide-y divide-[var(--border-color)]">
-            {selectedDayHabits.map((h) => (
+            {selectedDayHabits.map((h) => {
+              const mark = selectedDayCompletions.find((item) => item.habitId === h.id)
+              const version = h.evolution?.find(({ id }) => id === mark?.targetVersion)
+              return (
               <li key={h.id} className="flex items-center gap-3.5 py-3.5">
                 <span className="text-xl w-10 h-10 rounded-2xl bg-[var(--bg-surface-elevated)] border border-[var(--border-color)] flex items-center justify-center shrink-0 shadow-2xs">
                   {h.icon}
                 </span>
                 <div className="flex-1 min-w-0">
-                  <span className="text-sm font-bold text-[var(--text-main)] block truncate">{h.name}</span>
+                  <span className="text-sm font-bold text-[var(--text-main)] block truncate">{version?.name ?? h.name}</span>
                   <span className="text-[11px] font-mono-num font-semibold text-[var(--text-muted)]">
-                    +{selectedDayCompletions.find((item) => item.habitId === h.id)?.pointsEarned ?? h.points} pts
+                    +{mark?.pointsEarned ?? h.points} pts
+                    {version ? ' · ' + version.quantity + ' ' + version.unit : mark && (h.evolution?.length || mark.targetVersion) ? ' · Target unrecorded' : ''}
                   </span>
                 </div>
                 {selectedDayDone.has(h.id) ? (
@@ -96,7 +107,7 @@ export default function CalendarPage() {
                   </span>
                 )}
               </li>
-            ))}
+            )})}
           </ul>
         )}
       </div>
