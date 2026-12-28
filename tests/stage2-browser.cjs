@@ -723,7 +723,8 @@ async function main() {
       console.log('PWA permission, notification deduplication, cancellation and action routing passed')
       await click('Settings', 'a')
       await appear('Turn off browser reminders')
-      await evaluateFn(() => [...document.querySelectorAll('h2')].find((heading) => heading.textContent === 'Browser reminders')?.scrollIntoView())
+      await evaluateFn(() => [...document.querySelectorAll('h3')].find((heading) => heading.textContent === 'Browser reminders')
+        .scrollIntoView({ behavior: 'instant', block: 'center' }))
       await screenshot('browser-reminders')
       await click('Dashboard', 'a')
 
