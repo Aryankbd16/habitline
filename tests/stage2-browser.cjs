@@ -593,6 +593,31 @@ async function main() {
     assert.deepEqual(persisted.slice(1), historicalRows)
     console.log('Historical completion values, units, rename and unrecorded fallback passed')
     await click('Settings', 'a')
+    const trackerSnapshot = () => evaluate(`(async () => {
+      const habits = (await (await fetch('/api/habits')).json()).habits
+      const completions = (await (await fetch('/api/completions')).json()).completions
+      const byId = (a, b) => a.id.localeCompare(b.id)
+      return { habits: habits.sort(byId), completions: completions.sort(byId) }
+    })()`)
+    const beforeTargetRestore = await trackerSnapshot()
+    assert.equal(await evaluate(`(async () => {
+      const result = await fetch('/api/backup/export')
+      if (!result.ok) throw Error('Export status ' + result.status)
+      window.backupForTest = await result.blob()
+      return window.backupForTest.size > 100
+    })()`), true)
+    await chooseBackup()
+    await appear('Backup preview')
+    await click('Replace tracker')
+    await click('Confirm replacement')
+    await appear('Tracker replaced.')
+    assert.deepEqual(await trackerSnapshot(), beforeTargetRestore)
+    await click('Dashboard', 'a')
+    await click('View performance for Renamed strength work', 'a')
+    await waitFor(async () => (await historyRows()).length === 7, 'restored Recent Completions')
+    assert.deepEqual(await historyRows(), persisted)
+    console.log('Export and restore preserved all habits, completions and historical targets')
+    await click('Settings', 'a')
     await appear('Pair an Android phone to synchronize tracker data.')
     const account = await evaluate("(async () => (await (await fetch('/api/auth/session')).json()).user.id)()")
     const device = randomUUID()

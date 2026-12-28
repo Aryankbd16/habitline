@@ -124,7 +124,19 @@ test('the laptop app journals its actual tracker requests and backup merges and 
   assert.equal(initial.status,201)
   const reading = (await initial.json()).habit
   assert.equal(reading.evolution[0].quantity, '25')
-  const read = await request('/completions','PUT',{ habitId: reading.id,date,completed: true,timeZone: 'UTC' })
+  const markReading = () => request('/completions','PUT',{ habitId: reading.id,date,completed: true,timeZone: 'UTC' })
+  const beforeRejectedMark = count()
+  db.exec(`CREATE TRIGGER reject_test_target BEFORE INSERT ON portable_metadata
+    WHEN NEW.type = 'completion-target'
+    BEGIN SELECT RAISE(ABORT, 'test target write failure'); END`)
+  try {
+    assert.equal((await markReading()).status,500)
+    assert.equal(db.prepare('SELECT count(*) FROM completions WHERE habit_id=?').pluck().get(reading.id),0)
+    assert.equal(count(),beforeRejectedMark)
+  } finally {
+    db.exec('DROP TRIGGER reject_test_target')
+  }
+  const read = await markReading()
   assert.equal((await read.json()).completion.targetVersion, reading.evolution[0].id)
   const rewrite = await request('/habits/' + reading.id + '/targets','POST',{ timeZone: 'UTC', target: {
     from: date, expectedVersion: reading.evolution[0].id, name: 'Read', quantity: '50', unit: 'pages',
