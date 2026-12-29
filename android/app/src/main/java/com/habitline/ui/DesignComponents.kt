@@ -155,10 +155,7 @@ internal fun Context.makeStatTile(
     @ColorRes accentSoftRes: Int = R.color.app_primary_soft
 ): MaterialCardView {
     val (card, inner) = makeCard(elevated = true, radiusDp = 12, paddingDp = 12)
-    inner.layoutParams = ViewGroup.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.MATCH_PARENT
-    )
+    inner.layoutParams = inner.layoutParams.apply { height = ViewGroup.LayoutParams.MATCH_PARENT }
     val header = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
