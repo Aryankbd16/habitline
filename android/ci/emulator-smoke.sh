@@ -27,7 +27,7 @@ if [[ "${1:-}" == --production-upgrades ]]; then
     -storepass android -alias fixture -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=Disposable Widget Fixture'
   "$build_tools/apksigner" sign --ks "$widget_host/fixture.p12" --ks-pass pass:android \
     --out "$widget_host/fixture.apk" "$widget_host/aligned.apk"
-  for baseline_code in 9 10; do
+  for baseline_code in 10 11; do
     HABITLINE_EMULATOR_API=34 HABITLINE_PRODUCTION_UPGRADE=true RELEASE_UPDATE_PREVIOUS_CODE="$baseline_code" \
       HABITLINE_UPGRADE_WIDGET_HOST_APK="$widget_host/fixture.apk" bash "$0"
     printf '%s  release/current.apk\n' "$candidate_digest" | sha256sum --check
@@ -39,9 +39,9 @@ upgrade_suffix=''
 if [[ "${HABITLINE_PRODUCTION_UPGRADE:-}" == true ]]; then
   if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ||
         "${HABITLINE_EMULATOR_API:-}" != 34 || "${RELEASE_UPDATE_PACKAGE:-}" != com.habitline ||
-        "${RELEASE_UPDATE_CURRENT_CODE:-}" != 11 ||
-        ! "${RELEASE_UPDATE_PREVIOUS_CODE:-}" =~ ^(9|10)$ ]]; then
-    echo 'Expected a hosted API 34 Production upgrade from code 9 or 10 to code 11.' >&2
+        "${RELEASE_UPDATE_CURRENT_CODE:-}" != 12 ||
+        ! "${RELEASE_UPDATE_PREVIOUS_CODE:-}" =~ ^(10|11)$ ]]; then
+    echo 'Expected a hosted API 34 Production upgrade from code 10 or 11 to code 12.' >&2
     exit 1
   fi
   upgrade_suffix="-from-$RELEASE_UPDATE_PREVIOUS_CODE"
