@@ -4,8 +4,8 @@ set -euo pipefail
 
 if [[ "${1:-}" == --production-upgrades ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
-     "${RELEASE_UPDATE_PACKAGE:-}" == com.habitline && "${RELEASE_UPDATE_CURRENT_CODE:-}" == 11 ]] || {
-    echo 'Production upgrade validation requires hosted API 34 and the reviewed code 11 candidate.' >&2
+     "${RELEASE_UPDATE_PACKAGE:-}" == com.habitline && "${RELEASE_UPDATE_CURRENT_CODE:-}" == 12 ]] || {
+    echo 'Production upgrade validation requires hosted API 34 and the reviewed code 12 candidate.' >&2
     exit 1
   }
   candidate_digest=$(python3 -c 'import json; print(json.load(open("release/evidence.json"))["apkSHA256"])')
