@@ -25,17 +25,17 @@
 
     <style name="Habitline.Shape.Small" parent="ShapeAppearance.MaterialComponents.SmallComponent">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">12dp</item>
+        <item name="cornerSize">8dp</item>
     </style>
 
     <style name="Habitline.Shape.Medium" parent="ShapeAppearance.MaterialComponents.MediumComponent">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">18dp</item>
+        <item name="cornerSize">12dp</item>
     </style>
 
     <style name="Habitline.Shape.Large" parent="ShapeAppearance.MaterialComponents.LargeComponent">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">24dp</item>
+        <item name="cornerSize">16dp</item>
     </style>
 
     <style name="Habitline.Dialog" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
@@ -48,25 +48,25 @@
     <!-- Cards -->
     <style name="Habitline.Card" parent="Widget.MaterialComponents.CardView">
         <item name="cardBackgroundColor">@color/app_surface</item>
-        <item name="cardCornerRadius">20dp</item>
+        <item name="cardCornerRadius">14dp</item>
         <item name="cardElevation">0dp</item>
         <item name="strokeColor">@color/app_outline</item>
         <item name="strokeWidth">1dp</item>
     </style>
 
     <style name="Habitline.Card.Hero" parent="Habitline.Card">
-        <item name="cardCornerRadius">24dp</item>
+        <item name="cardCornerRadius">16dp</item>
     </style>
 
     <style name="Habitline.Card.Elevated" parent="Habitline.Card">
         <item name="cardBackgroundColor">@color/app_surface_elevated</item>
-        <item name="cardCornerRadius">16dp</item>
+        <item name="cardCornerRadius">12dp</item>
         <item name="strokeColor">@color/app_outline</item>
     </style>
 
     <style name="Habitline.Card.Accent" parent="Habitline.Card">
         <item name="cardBackgroundColor">@color/app_primary_soft</item>
-        <item name="cardCornerRadius">20dp</item>
+        <item name="cardCornerRadius">14dp</item>
         <item name="strokeColor">@color/app_primary_border</item>
     </style>
 
@@ -74,10 +74,10 @@
     <style name="Habitline.Button" parent="Widget.MaterialComponents.Button">
         <item name="android:textAllCaps">false</item>
         <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textStyle">bold</item>
         <item name="android:textSize">14sp</item>
+        <item name="android:letterSpacing">0.01</item>
         <item name="android:minHeight">48dp</item>
-        <item name="cornerRadius">14dp</item>
+        <item name="cornerRadius">10dp</item>
         <item name="elevation">0dp</item>
         <item name="android:stateListAnimator">@null</item>
         <item name="backgroundTint">@color/app_primary</item>
@@ -98,13 +98,13 @@
     <style name="Habitline.Button.Outlined" parent="Widget.MaterialComponents.Button.OutlinedButton">
         <item name="android:textAllCaps">false</item>
         <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textStyle">bold</item>
         <item name="android:textSize">14sp</item>
+        <item name="android:letterSpacing">0.01</item>
         <item name="android:minHeight">48dp</item>
-        <item name="cornerRadius">14dp</item>
+        <item name="cornerRadius">10dp</item>
         <item name="strokeColor">@color/app_outline_strong</item>
         <item name="strokeWidth">1dp</item>
-        <item name="backgroundTint">@color/app_surface_elevated</item>
+        <item name="backgroundTint">@color/app_surface</item>
         <item name="android:textColor">@color/app_text</item>
         <item name="iconTint">@color/app_primary</item>
         <item name="rippleColor">@color/app_primary_soft</item>
@@ -121,10 +121,10 @@
     <style name="Habitline.Button.Text" parent="Widget.MaterialComponents.Button.TextButton">
         <item name="android:textAllCaps">false</item>
         <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textStyle">bold</item>
         <item name="android:textSize">14sp</item>
+        <item name="android:letterSpacing">0.01</item>
         <item name="android:minHeight">48dp</item>
-        <item name="cornerRadius">12dp</item>
+        <item name="cornerRadius">10dp</item>
         <item name="android:textColor">@color/app_primary</item>
         <item name="iconTint">@color/app_primary</item>
         <item name="rippleColor">@color/app_primary_soft</item>
@@ -132,10 +132,10 @@
 
     <!-- Inputs -->
     <style name="Habitline.TextInput" parent="Widget.MaterialComponents.TextInputLayout.OutlinedBox">
-        <item name="boxCornerRadiusTopStart">14dp</item>
-        <item name="boxCornerRadiusTopEnd">14dp</item>
-        <item name="boxCornerRadiusBottomStart">14dp</item>
-        <item name="boxCornerRadiusBottomEnd">14dp</item>
+        <item name="boxCornerRadiusTopStart">10dp</item>
+        <item name="boxCornerRadiusTopEnd">10dp</item>
+        <item name="boxCornerRadiusBottomStart">10dp</item>
+        <item name="boxCornerRadiusBottomEnd">10dp</item>
         <item name="boxBackgroundColor">@color/app_surface_elevated</item>
         <item name="boxStrokeColor">@color/app_outline_strong</item>
         <item name="hintTextColor">@color/app_primary</item>
@@ -144,25 +144,22 @@
     <!-- Typography Hierarchy -->
     <style name="Habitline.Toolbar" parent="TextAppearance.MaterialComponents.Headline6">
         <item name="android:textColor">@color/app_text</item>
-        <item name="android:textSize">20sp</item>
+        <item name="android:textSize">18sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:letterSpacing">-0.015</item>
+        <item name="android:letterSpacing">-0.01</item>
     </style>
 
     <style name="Habitline.Title" parent="TextAppearance.MaterialComponents.Headline4">
         <item name="android:textColor">@color/app_text</item>
-        <item name="android:textSize">28sp</item>
-        <item name="android:fontFamily">sans-serif</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">24sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:letterSpacing">-0.02</item>
     </style>
 
     <style name="Habitline.Section" parent="TextAppearance.MaterialComponents.Subtitle1">
         <item name="android:textColor">@color/app_text</item>
-        <item name="android:textSize">17sp</item>
+        <item name="android:textSize">16sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textStyle">bold</item>
         <item name="android:letterSpacing">-0.01</item>
     </style>
 
@@ -170,41 +167,38 @@
         <item name="android:textColor">@color/app_text</item>
         <item name="android:textSize">15sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textStyle">bold</item>
     </style>
 
     <style name="Habitline.Metric" parent="TextAppearance.MaterialComponents.Headline5">
         <item name="android:textColor">@color/app_text</item>
-        <item name="android:textSize">22sp</item>
-        <item name="android:fontFamily">sans-serif</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:fontFeatureSettings">tnum</item>
         <item name="android:letterSpacing">-0.02</item>
     </style>
 
     <style name="Habitline.MetricLarge" parent="Habitline.Metric">
-        <item name="android:textSize">28sp</item>
+        <item name="android:textSize">26sp</item>
     </style>
 
     <style name="Habitline.Label" parent="TextAppearance.MaterialComponents.Overline">
         <item name="android:textColor">@color/app_subtle</item>
         <item name="android:textSize">11sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:letterSpacing">0.08</item>
+        <item name="android:letterSpacing">0.06</item>
         <item name="android:textAllCaps">true</item>
     </style>
 
     <style name="Habitline.Body" parent="TextAppearance.MaterialComponents.Body1">
         <item name="android:textColor">@color/app_text</item>
         <item name="android:textSize">14sp</item>
-        <item name="android:lineSpacingMultiplier">1.25</item>
+        <item name="android:lineSpacingMultiplier">1.3</item>
     </style>
 
     <style name="Habitline.Caption" parent="TextAppearance.MaterialComponents.Body2">
         <item name="android:textColor">@color/app_muted</item>
-        <item name="android:textSize">13sp</item>
-        <item name="android:lineSpacingMultiplier">1.2</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:lineSpacingMultiplier">1.25</item>
     </style>
 
     <style name="Habitline.BottomNavText" parent="TextAppearance.MaterialComponents.Caption">
@@ -216,6 +210,5 @@
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">13sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textStyle">bold</item>
     </style>
 </resources>

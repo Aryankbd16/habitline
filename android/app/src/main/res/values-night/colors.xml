@@ -1,63 +1,64 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Dark Theme Surfaces (Obsidian Ink) -->
-    <color name="app_background">#080B12</color>
-    <color name="app_surface">#111622</color>
-    <color name="app_surface_elevated">#192030</color>
-    <color name="app_surface_hover">#232C40</color>
+    <!-- Dark Theme Surfaces (Refined Slate Obsidian) -->
+    <color name="app_background">#0C1017</color>
+    <color name="app_surface">#141923</color>
+    <color name="app_surface_elevated">#1B2230</color>
+    <color name="app_surface_hover">#242D3F</color>
 
     <!-- Dark Theme Typography -->
-    <color name="app_text">#F8FAFC</color>
-    <color name="app_muted">#94A3B8</color>
-    <color name="app_subtle">#64748B</color>
+    <color name="app_text">#F3F4F6</color>
+    <color name="app_muted">#9CA3AF</color>
+    <color name="app_subtle">#6B7280</color>
 
     <!-- Borders & Dividers -->
-    <color name="app_outline">#222B3E</color>
+    <color name="app_outline">#232B3B</color>
     <color name="app_outline_strong">#334155</color>
 
-    <!-- Brand & Signature Multi-Colour Tokens -->
-    <color name="accent_amber">#FBBF24</color>
-    <color name="accent_coral">#FB7185</color>
+    <!-- Restrained Brand & Semantic Accents -->
+    <color name="accent_amber">#F59E0B</color>
+    <color name="accent_coral">#FB923C</color>
     <color name="accent_teal">#2DD4BF</color>
     <color name="focus_pill_text">#5EEAD4</color>
-    <color name="accent_teal_soft">#242DD4BF</color>
-    <color name="accent_teal_border">#592DD4BF</color>
+    <color name="accent_teal_soft">#1A2DD4BF</color>
+    <color name="accent_teal_border">#402DD4BF</color>
     <color name="accent_indigo">#818CF8</color>
-    <color name="accent_indigo_soft">#24818CF8</color>
-    <color name="accent_indigo_border">#59818CF8</color>
+    <color name="accent_indigo_soft">#1A818CF8</color>
+    <color name="accent_indigo_border">#40818CF8</color>
 
-    <!-- Primary Accent (Warm Habitline Amber-Gold) -->
-    <color name="app_primary">#F5B749</color>
-    <color name="app_on_primary">#080B12</color>
-    <color name="app_primary_soft">#26F59E0B</color>
-    <color name="app_primary_border">#5CF59E0B</color>
-    <color name="hero_glow_start">#2EF59E0B</color>
-    <color name="hero_glow_mid">#1A818CF8</color>
+    <!-- Primary Accent (Crisp Executive Blue) -->
+    <color name="app_primary">#60A5FA</color>
+    <color name="app_on_primary">#0C1017</color>
+    <color name="app_primary_soft">#1A60A5FA</color>
+    <color name="app_primary_border">#4060A5FA</color>
+    <color name="hero_glow_start">#00000000</color>
+    <color name="hero_glow_mid">#00000000</color>
 
     <!-- Semantic Status Tokens -->
-    <color name="app_success">#2DD4BF</color>
-    <color name="app_success_soft">#2414B8A6</color>
+    <color name="app_success">#4ADE80</color>
+    <color name="app_success_soft">#11241B</color>
+    <color name="app_completed_border">#1F4432</color>
     <color name="app_warning">#FBBF24</color>
-    <color name="app_warning_soft">#24F59E0B</color>
+    <color name="app_warning_soft">#1AFBBF24</color>
     <color name="app_error">#FB7185</color>
-    <color name="app_error_soft">#24F43F5E</color>
+    <color name="app_error_soft">#1AFB7185</color>
 
     <!-- Calendar & Heatmap Tokens -->
-    <color name="calendar_done">#133834</color>
-    <color name="calendar_done_text">#5EEAD4</color>
-    <color name="calendar_partial">#3B2B14</color>
+    <color name="calendar_done">#123024</color>
+    <color name="calendar_done_text">#86EFAC</color>
+    <color name="calendar_partial">#332612</color>
     <color name="calendar_partial_text">#FCD34D</color>
-    <color name="calendar_scheduled">#192030</color>
-    <color name="calendar_missed">#3B1824</color>
+    <color name="calendar_scheduled">#1B2230</color>
+    <color name="calendar_missed">#351822</color>
     <color name="calendar_missed_text">#FDA4AF</color>
 
     <!-- Chart Tokens -->
-    <color name="chart_bar">#FBBF24</color>
-    <color name="chart_bar_end">#F97316</color>
-    <color name="chart_points">#818CF8</color>
-    <color name="chart_points_end">#2DD4BF</color>
+    <color name="chart_bar">#60A5FA</color>
+    <color name="chart_bar_end">#3B82F6</color>
+    <color name="chart_points">#2DD4BF</color>
+    <color name="chart_points_end">#14B8A6</color>
     <color name="chart_focus">#2DD4BF</color>
-    <color name="chart_grid">#222B3E</color>
+    <color name="chart_grid">#232B3B</color>
 
     <!-- System Bars -->
     <bool name="light_system_bars">false</bool>

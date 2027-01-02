@@ -1,20 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Brand & Signature Multi-Colour Tokens -->
-    <color name="ink_500">#080B12</color>
+    <!-- Core Neutrals -->
+    <color name="ink_500">#0C111D</color>
     <color name="ink_50">#F8FAFC</color>
     <color name="ink_50_60">#99F8FAFC</color>
-    <color name="accent_amber">#F59E0B</color>
-    <color name="accent_coral">#EA580C</color>
-    <color name="accent_teal">#0D9488</color>
-    <color name="focus_pill_text">#115E59</color>
-    <color name="accent_teal_soft">#1A0D9488</color>
-    <color name="accent_teal_border">#4D0D9488</color>
-    <color name="accent_indigo">#4F46E5</color>
-    <color name="accent_indigo_soft">#174F46E5</color>
-    <color name="accent_indigo_border">#474F46E5</color>
 
-    <!-- Brand Icon / Splash Palette -->
+    <!-- Restrained Brand & Semantic Accents -->
+    <color name="accent_amber">#B45309</color>
+    <color name="accent_coral">#C2410C</color>
+    <color name="accent_teal">#0F766E</color>
+    <color name="focus_pill_text">#0F766E</color>
+    <color name="accent_teal_soft">#140F766E</color>
+    <color name="accent_teal_border">#3D0F766E</color>
+    <color name="accent_indigo">#3730A3</color>
+    <color name="accent_indigo_soft">#123730A3</color>
+    <color name="accent_indigo_border">#383730A3</color>
+
+    <!-- Brand Icon / Splash Palette (preserved for approved logo) -->
     <color name="brand_bg_start">#0B101E</color>
     <color name="brand_bg_end">#172038</color>
     <color name="brand_gold">#FBBF24</color>
@@ -22,52 +24,53 @@
     <color name="brand_teal">#2DD4BF</color>
 
     <!-- Light Theme Surfaces -->
-    <color name="app_background">#F4F6FA</color>
+    <color name="app_background">#F6F7F9</color>
     <color name="app_surface">#FFFFFF</color>
-    <color name="app_surface_elevated">#EDF1F7</color>
-    <color name="app_surface_hover">#E2E8F0</color>
+    <color name="app_surface_elevated">#F0F2F5</color>
+    <color name="app_surface_hover">#E5E7EB</color>
 
     <!-- Light Theme Typography -->
-    <color name="app_text">#0F172A</color>
-    <color name="app_muted">#475569</color>
-    <color name="app_subtle">#64748B</color>
+    <color name="app_text">#111827</color>
+    <color name="app_muted">#4B5563</color>
+    <color name="app_subtle">#6B7280</color>
 
     <!-- Borders & Dividers -->
-    <color name="app_outline">#E2E8F0</color>
-    <color name="app_outline_strong">#CBD5E1</color>
+    <color name="app_outline">#E5E7EB</color>
+    <color name="app_outline_strong">#D1D5DB</color>
 
-    <!-- Primary Accent (WCAG AA+ contrast on light surfaces) -->
-    <color name="app_primary">#B45309</color>
+    <!-- Primary Accent (Executive Slate-Indigo, WCAG AA+ on light surfaces) -->
+    <color name="app_primary">#1E40AF</color>
     <color name="app_on_primary">#FFFFFF</color>
-    <color name="app_primary_soft">#1CF59E0B</color>
-    <color name="app_primary_border">#59F59E0B</color>
-    <color name="hero_glow_start">#24F59E0B</color>
-    <color name="hero_glow_mid">#124F46E5</color>
+    <color name="app_primary_soft">#121E40AF</color>
+    <color name="app_primary_border">#331E40AF</color>
+    <color name="hero_glow_start">#00FFFFFF</color>
+    <color name="hero_glow_mid">#00FFFFFF</color>
 
     <!-- Semantic Status Tokens -->
-    <color name="app_success">#0D9488</color>
-    <color name="app_success_soft">#1A0D9488</color>
-    <color name="app_warning">#D97706</color>
-    <color name="app_warning_soft">#1AD97706</color>
-    <color name="app_error">#E11D48</color>
-    <color name="app_error_soft">#1AE11D48</color>
+    <color name="app_success">#15803D</color>
+    <color name="app_success_soft">#F0FDF4</color>
+    <color name="app_completed_border">#BBF7D0</color>
+    <color name="app_warning">#B45309</color>
+    <color name="app_warning_soft">#14B45309</color>
+    <color name="app_error">#BE123C</color>
+    <color name="app_error_soft">#12BE123C</color>
 
     <!-- Calendar & Heatmap Tokens -->
-    <color name="calendar_done">#CCFBF1</color>
-    <color name="calendar_done_text">#0F766E</color>
+    <color name="calendar_done">#DCFCE7</color>
+    <color name="calendar_done_text">#166534</color>
     <color name="calendar_partial">#FEF3C7</color>
-    <color name="calendar_partial_text">#B45309</color>
-    <color name="calendar_scheduled">#EEF2F8</color>
+    <color name="calendar_partial_text">#92400E</color>
+    <color name="calendar_scheduled">#F0F2F5</color>
     <color name="calendar_missed">#FFE4E6</color>
-    <color name="calendar_missed_text">#BE123C</color>
+    <color name="calendar_missed_text">#9F1239</color>
 
     <!-- Chart Tokens -->
-    <color name="chart_bar">#F59E0B</color>
-    <color name="chart_bar_end">#EA580C</color>
-    <color name="chart_points">#4F46E5</color>
+    <color name="chart_bar">#1E40AF</color>
+    <color name="chart_bar_end">#2563EB</color>
+    <color name="chart_points">#0F766E</color>
     <color name="chart_points_end">#0D9488</color>
-    <color name="chart_focus">#0D9488</color>
-    <color name="chart_grid">#E2E8F0</color>
+    <color name="chart_focus">#0F766E</color>
+    <color name="chart_grid">#E5E7EB</color>
 
     <!-- System Bars -->
     <bool name="light_system_bars">true</bool>
