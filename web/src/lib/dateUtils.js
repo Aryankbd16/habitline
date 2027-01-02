@@ -16,14 +16,14 @@ export function parseDateStr(str) {
 }
 
 export function addDays(dateStr, days) {
-  const d = parseDateStr(dateStr)
-  d.setDate(d.getDate() + days)
-  return todayStr(d)
+  const date = new Date(dateStr + 'T00:00:00Z')
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
 }
 
 export function dayOfWeek(dateStr) {
   // 0 = Sunday ... 6 = Saturday
-  return parseDateStr(dateStr).getDay()
+  return new Date(dateStr + 'T00:00:00Z').getUTCDay()
 }
 
 export const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useHabits } from '../context/HabitsContext'
 import { useToday } from '../lib/useToday'
-import { getGoals, saveGoal, deleteGoal } from '../lib/goalService'
+import { saveGoal, deleteGoal } from '../lib/goalService'
 import Modal from '../components/Modal'
 import { Plus, Calendar, CheckCircle2, Target } from 'lucide-react'
 
@@ -11,35 +11,11 @@ const button = 'rounded-2xl border border-[var(--border-color)] bg-[var(--bg-sur
 const panel = 'rounded-3xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 sm:p-7 shadow-xs card-hover space-y-4'
 
 export default function Goals() {
-  const { habits } = useHabits()
+  const { habits, goals, reload, snapshotError } = useHabits()
   const today = useToday()
-  const [goals, setGoals] = useState(null)
   const [draft, setDraft] = useState(null)
-  const [loadingError, setLoadingError] = useState('')
   const [writeError, setWriteError] = useState('')
   const [busy, setBusy] = useState(false)
-
-  const load = () => {
-    setLoadingError('')
-    return getGoals().then(setGoals).catch((error) => setLoadingError(error.message))
-  }
-
-  useEffect(() => {
-    let active = true
-    getGoals()
-      .then((data) => {
-        if (active) {
-          setGoals(data)
-          setLoadingError('')
-        }
-      })
-      .catch((error) => {
-        if (active) setLoadingError(error.message)
-      })
-    return () => {
-      active = false
-    }
-  }, [today])
 
   async function write(action) {
     setWriteError('')
@@ -47,7 +23,7 @@ export default function Goals() {
     try {
       await action()
       setDraft(null)
-      await load()
+      await reload()
     } catch (error) {
       setWriteError(error.message)
     } finally {
@@ -81,26 +57,12 @@ export default function Goals() {
         <button
           type="button"
           className="button-press flex items-center gap-2 rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] font-extrabold text-sm px-5 py-3 shadow-lg shadow-[var(--accent)]/20 hover:brightness-110 active:scale-[0.98] transition cursor-pointer disabled:opacity-50"
-          disabled={busy || !goals}
+          disabled={busy || Boolean(snapshotError)}
           onClick={() => open()}
         >
           <Plus size={18} strokeWidth={2.8} /> New goal
         </button>
       </header>
-
-      {loadingError && (
-        <div role="alert" className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm flex items-center justify-between gap-3">
-          <span>{loadingError}</span>
-          <button className="underline font-bold" onClick={load}>Retry</button>
-        </div>
-      )}
-
-      {!goals && !loadingError && (
-        <div className="flex flex-col items-center justify-center py-20 gap-3">
-          <div className="w-8 h-8 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
-          <p role="status" className="text-sm font-medium text-[var(--text-muted)]">Loading goals…</p>
-        </div>
-      )}
 
       {goals?.length === 0 && (
         <div className="p-12 text-center rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)]">

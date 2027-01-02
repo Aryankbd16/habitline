@@ -18,15 +18,15 @@ npm install
 npm run dev
 ```
 
-Open the HTTPS URL Vite prints. The development HTTPS certificate is self-signed. Vite proxies `/api` to the Express server on loopback. A phone on the same Wi-Fi can use Vite's network URL when the host firewall permits it. The API stores records in `data/habit_tracker.db` by default. Set `DATABASE_PATH` to use a different SQLite file.
+Open the HTTPS URL Vite prints on the laptop. The development HTTPS certificate is self-signed. Vite proxies `/api` to the Express server on loopback. Android uses the separate Wi-Fi pairing and sync flow. The API stores records in `data/habit_tracker.db` by default. Set `DATABASE_PATH` to use a different SQLite file.
 
 For a production build and local preview, run `npm run build` and `npm run preview` from `web/` while the API is running. For deployment, serve the static build and proxy `/api` on the same HTTPS origin, run Express with `NODE_ENV=production`, and keep SQLite on a persistent volume. Add public-facing authentication rate limits at the proxy before exposing the service to the internet.
 
-Existing users sign in once using their existing password. Session cookies expire after 30 days. Browser theme preferences persist on the current browser profile. The PWA caches the app shell, and sign-in and habit reads and writes require access to the API.
+Existing users sign in with their password. Session cookies expire after 30 days. The production PWA caches the shell and last confirmed tracker snapshot. Completion changes can queue offline. Browser reminders can be enabled from Settings and are delivered while the app is open and running. See the [web parity matrix and verification guide](docs/WEB_PARITY.md).
 
 ## Tracking and backups
 
-- Create daily or selected-weekday habits. Use any category and pick a priority to order habits within their dashboard sections.
+- Create daily, selected-weekday, weekly-target or monthly-target habits. Use any category and pick a priority to order habits within their dashboard sections.
 - Edit habits on the dashboard, including future, unscheduled and archived habits. Archive pauses scheduling and keeps completion records. Settings also supports restoration and explicitly confirmed permanent deletion.
 - Calendar, analytics and profile use the same day-level progress calculations. The 7-day and 30-day comparisons are rolling windows. Streaks count consecutive scheduled days.
 - Settings exports habits, completions and relationships. Import merges records and keeps existing habits and completions. Theme and credentials remain specific to the current installation.

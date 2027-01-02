@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { daysInMonth, todayStr } from '../lib/dateUtils'
+import { daysInMonth, parseDateStr, todayStr } from '../lib/dateUtils'
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -13,12 +13,12 @@ const MONTH_NAMES = [
 export default function MonthCalendar({ dayStatus, onSelectDate, selectedDate }) {
   const today = todayStr()
   const [cursor, setCursor] = useState(() => {
-    const d = new Date()
+    const d = selectedDate ? parseDateStr(selectedDate) : new Date()
     return { year: d.getFullYear(), month: d.getMonth() }
   })
 
   const total = daysInMonth(cursor.year, cursor.month)
-  const firstDow = new Date(cursor.year, cursor.month, 1).getDay()
+  const firstDow = (new Date(cursor.year, cursor.month, 1).getDay() + 6) % 7
   const cells = Array(firstDow).fill(null)
   for (let day = 1; day <= total; day++) {
     const m = String(cursor.month + 1).padStart(2, '0')
@@ -80,7 +80,7 @@ export default function MonthCalendar({ dayStatus, onSelectDate, selectedDate })
       </div>
 
       <div className="grid grid-cols-7 gap-1.5 text-center text-xs font-bold text-[var(--text-subtle)] uppercase tracking-wider mb-2 select-none">
-        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
+        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
           <div key={i} className="py-1">
             {d}
           </div>

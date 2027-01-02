@@ -587,13 +587,13 @@ private fun ItemHabitBinding.bindRow(row: HabitRow, open: (String) -> Unit) {
         context.getColor(if (isDone) R.color.app_success_soft else R.color.app_surface)
     )
     habitCard.strokeColor = context.getColor(
-        if (isDone) R.color.accent_teal_border else R.color.app_outline
+        if (isDone) R.color.app_completed_border else R.color.app_outline
     )
 
     val barColor = when {
         isDone -> R.color.completed_indicator
-        row.habit.priority == "high" -> R.color.app_error
-        row.habit.priority == "low" -> R.color.accent_indigo
+        row.habit.priority == "high" -> R.color.app_warning
+        row.habit.priority == "low" -> R.color.app_outline_strong
         else -> R.color.app_primary
     }
     habitAccentBar.background = GradientDrawable().apply {

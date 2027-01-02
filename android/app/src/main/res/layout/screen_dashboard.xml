@@ -40,36 +40,25 @@
                         android:orientation="horizontal">
 
                         <LinearLayout
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:background="@drawable/bg_pill_soft"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="10dp"
-                            android:paddingVertical="4dp">
-
-                            <ImageView
-                                android:layout_width="12dp"
-                                android:layout_height="12dp"
-                                android:layout_marginEnd="5dp"
-                                android:importantForAccessibility="no"
-                                android:src="@drawable/ic_sparkles"
-                                app:tint="@color/app_primary" />
+                            android:layout_marginEnd="12dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
                             <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/routine_os_tagline"
-                                android:textAllCaps="true"
-                                android:textColor="@color/app_primary"
-                                android:textSize="10sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
+                                android:id="@+id/greeting"
+                                style="@style/Habitline.Title"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content" />
 
-                        <Space
-                            android:layout_width="0dp"
-                            android:layout_height="1dp"
-                            android:layout_weight="1" />
+                            <TextView
+                                android:id="@+id/today_date"
+                                style="@style/Habitline.Caption"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/dashboard_level_pill"
@@ -79,24 +68,10 @@
                             android:fontFeatureSettings="tnum"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="4dp"
-                            android:textColor="@color/accent_indigo"
+                            android:textColor="@color/app_primary"
                             android:textSize="11sp"
                             android:textStyle="bold" />
                     </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/greeting"
-                        style="@style/Habitline.Title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp" />
-
-                    <TextView
-                        android:id="@+id/today_date"
-                        style="@style/Habitline.Caption"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp" />
                 </LinearLayout>
             </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -153,9 +128,9 @@
                     android:orientation="horizontal">
 
                     <FrameLayout
-                        android:layout_width="96dp"
-                        android:layout_height="96dp"
-                        android:layout_marginEnd="18dp">
+                        android:layout_width="86dp"
+                        android:layout_height="86dp"
+                        android:layout_marginEnd="16dp">
 
                         <com.google.android.material.progressindicator.CircularProgressIndicator
                             android:id="@+id/daily_ring"
@@ -164,11 +139,11 @@
                             android:layout_gravity="center"
                             android:importantForAccessibility="no"
                             android:max="100"
-                            app:indicatorColor="@color/accent_teal"
-                            app:indicatorSize="90dp"
+                            app:indicatorColor="@color/app_primary"
+                            app:indicatorSize="82dp"
                             app:trackColor="@color/app_outline"
-                            app:trackCornerRadius="8dp"
-                            app:trackThickness="9dp" />
+                            app:trackCornerRadius="6dp"
+                            app:trackThickness="7dp" />
 
                         <TextView
                             android:id="@+id/daily_percent"
@@ -188,20 +163,21 @@
                         android:fontFeatureSettings="tnum" />
                 </LinearLayout>
 
-                <!-- Quick Metric Bento Strip -->
+                <!-- Quick Metric Strip -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
+                    android:baselineAligned="false"
                     android:orientation="horizontal">
 
                     <com.google.android.material.card.MaterialCardView
                         style="@style/Habitline.Card.Elevated"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="8dp"
                         android:layout_weight="1"
-                        app:cardCornerRadius="14dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -211,29 +187,33 @@
 
                             <TextView
                                 style="@style/Habitline.Label"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
                                 android:text="@string/analytics_kpi_streak" />
 
                             <TextView
                                 android:id="@+id/dash_streak_value"
                                 style="@style/Habitline.CardTitle"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
+                                android:ellipsize="end"
                                 android:fontFeatureSettings="tnum"
-                                android:textColor="@color/app_primary"
-                                android:text="0d" />
+                                android:maxLines="1"
+                                android:text="0d"
+                                android:textColor="@color/app_text" />
                         </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
 
                     <com.google.android.material.card.MaterialCardView
                         style="@style/Habitline.Card.Elevated"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="3dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="8dp"
                         android:layout_weight="1"
-                        app:cardCornerRadius="14dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -243,19 +223,23 @@
 
                             <TextView
                                 style="@style/Habitline.Label"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
                                 android:text="7-Day" />
 
                             <TextView
                                 android:id="@+id/dash_weekly_value"
                                 style="@style/Habitline.CardTitle"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
+                                android:ellipsize="end"
                                 android:fontFeatureSettings="tnum"
-                                android:textColor="@color/accent_teal"
-                                android:text="0/0" />
+                                android:maxLines="1"
+                                android:text="0/0"
+                                android:textColor="@color/app_text" />
                         </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
 
@@ -263,10 +247,9 @@
                         android:id="@+id/dash_xp_card"
                         style="@style/Habitline.Card.Elevated"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
+                        android:layout_height="match_parent"
                         android:layout_weight="1"
-                        app:cardCornerRadius="14dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -276,19 +259,23 @@
 
                             <TextView
                                 style="@style/Habitline.Label"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
                                 android:text="XP" />
 
                             <TextView
                                 android:id="@+id/dash_xp_value"
                                 style="@style/Habitline.CardTitle"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
+                                android:ellipsize="end"
                                 android:fontFeatureSettings="tnum"
-                                android:textColor="@color/accent_indigo"
-                                android:text="0" />
+                                android:maxLines="1"
+                                android:text="0"
+                                android:textColor="@color/app_primary" />
                         </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
                 </LinearLayout>

@@ -49,23 +49,57 @@
                         android:singleLine="true" />
                 </com.google.android.material.textfield.TextInputLayout>
 
-                <EditText
-                    android:id="@+id/target_quantity"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="@string/quantity_optional" android:inputType="numberDecimal" android:maxLength="11" />
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
 
-                <EditText
-                    android:id="@+id/measure_unit"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:hint="@string/unit_optional" android:inputType="text" android:singleLine="true" android:maxLength="40" />
+                    <com.google.android.material.textfield.TextInputLayout
+                        style="@style/Habitline.TextInput"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:hint="@string/quantity_optional">
 
-                <Button
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/target_quantity"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:fontFeatureSettings="tnum"
+                            android:inputType="numberDecimal"
+                            android:maxLength="11"
+                            android:singleLine="true" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        style="@style/Habitline.TextInput"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:hint="@string/unit_optional">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/measure_unit"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="text"
+                            android:maxLength="40"
+                            android:singleLine="true" />
+                    </com.google.android.material.textfield.TextInputLayout>
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/editor_upgrade"
+                    style="@style/Habitline.Button.Tonal"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/upgrade_habit" />
+                    android:layout_marginTop="10dp"
+                    android:text="@string/upgrade_habit"
+                    app:icon="@drawable/ic_trend_up"
+                    app:iconSize="16dp" />
 
                 <com.google.android.material.textfield.TextInputLayout
                     style="@style/Habitline.TextInput"
@@ -314,9 +348,10 @@
 
                 <com.google.android.material.textfield.TextInputLayout
                     android:id="@+id/frequency_count_layout"
-                    style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                    style="@style/Habitline.TextInput"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
                     android:hint="@string/frequency_count"
                     app:helperText="@string/frequency_help">
 

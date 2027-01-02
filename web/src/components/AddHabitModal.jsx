@@ -33,6 +33,9 @@ const emptyForm = {
   priority: 'medium',
   startDate: todayStr(),
   reminderTimes: [],
+  reminderDays: 127,
+  targetQuantity: '',
+  targetUnit: '',
 }
 
 export default function AddHabitModal({ open, onClose, editingHabit }) {
@@ -57,6 +60,7 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
         priority: editingHabit.priority || 'medium',
         startDate: editingHabit.startDate || todayStr(),
         reminderTimes: editingHabit.reminderTime?.split(',') || [],
+        reminderDays: editingHabit.reminderDays ?? 127,
       })
     } else if (open) {
       setForm({ ...emptyForm, startDate: todayStr() })
@@ -83,6 +87,7 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
       return setError(`Enter a target from 1 to ${targetLimit}.`)
     }
     if (!form.name.trim()) return setError('Give your habit a name.')
+    if (form.reminderTimes.length && !form.reminderDays) return setError('Select at least one reminder day.')
     const points = Number(form.points)
     if (!Number.isFinite(points) || points < 0) return setError('Points must be a non-negative number.')
 
@@ -98,6 +103,7 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
         priority: form.priority,
         startDate: form.startDate,
         reminderTime: [...form.reminderTimes].sort().join(',') || null,
+        reminderDays: form.reminderTimes.length ? form.reminderDays : null,
         frequency:
           flexible ? { type: form.frequencyType, target } : form.frequencyType === 'daily'
             ? { type: 'daily' }
@@ -106,6 +112,9 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
       if (editingHabit) {
         await editHabit(editingHabit.id, payload)
       } else {
+        const quantity = form.targetQuantity.trim()
+        const unit = form.targetUnit.trim()
+        if (quantity || unit) payload.initialTarget = { quantity, unit }
         await addHabit(payload)
       }
       onClose()
@@ -123,6 +132,17 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
   return (
     <Modal open={open} onClose={onClose} title={editingHabit ? 'Edit habit' : 'Create new habit'} maxWidth="max-w-lg">
       <form onSubmit={handleSubmit} className="space-y-5">
+        {!editingHabit && (
+          <fieldset className="grid grid-cols-2 gap-2 text-sm">
+            <legend className="mb-2 font-semibold">Measured target (optional)</legend>
+            <input aria-label="Initial target quantity" placeholder="Quantity" inputMode="decimal"
+              value={form.targetQuantity} onChange={(event) => setForm({ ...form, targetQuantity: event.target.value })}
+              maxLength={11} className="min-w-0 rounded-lg border border-[var(--border-color)] px-3 py-2" />
+            <input aria-label="Initial measurement unit" placeholder="Unit, e.g. pages" maxLength={40}
+              value={form.targetUnit} onChange={(event) => setForm({ ...form, targetUnit: event.target.value })}
+              className="min-w-0 rounded-lg border border-[var(--border-color)] px-3 py-2" />
+          </fieldset>
+        )}
         {/* Habit Name & Current Icon */}
         <div>
           <label className="block text-xs font-bold text-[var(--text-subtle)] uppercase tracking-wider mb-2">
@@ -302,6 +322,22 @@ export default function AddHabitModal({ open, onClose, editingHabit }) {
               onClick={() => setForm(f => ({ ...f, reminderTimes: [...f.reminderTimes, ''] }))}>Add Reminder Time</button>
           </Field>
         </div>
+
+        {form.reminderTimes.length > 0 && (
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-bold">Reminder days</legend>
+            <div className="flex flex-wrap gap-3">
+              {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+                <label key={day} className="flex gap-1 text-sm">
+                  <input type="checkbox" checked={Boolean(form.reminderDays & (1 << day))}
+                    onChange={() => setForm((previous) => ({ ...previous, reminderDays: previous.reminderDays ^ (1 << day) }))} />
+                  {WEEKDAYS[day]}
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-[var(--text-muted)]">Reminders follow your habit schedule and this laptop’s local time.</p>
+          </fieldset>
+        )}
 
         {error && (
           <p className="text-sm font-semibold text-rose-500 bg-rose-500/10 p-3.5 rounded-2xl border border-rose-500/20">

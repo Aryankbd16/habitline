@@ -112,25 +112,68 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
         val range = model.reportPeriod
 
         val filters = content.card()
-        val filterRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        filters.addView(filterRow, LinearLayout.LayoutParams(-1, -2))
-
         val habitBtn = outlinedButton(selected?.let { label(state, it) } ?: string(R.string.all_habits), R.id.analytics_habit) {
             val choices = listOf(string(R.string.all_habits)) + state.habits.map { label(state, it) }
             choose(R.string.analytics, choices) { i ->
                 model.reportHabit = state.habits.getOrNull(i - 1)?.id
                 redraw(resetScroll = false)
             }
+        }.apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setIconResource(R.drawable.ic_habits)
+            iconSize = filters.dp(16)
         }
-        val rangeBtn = outlinedButton(periodLabel(range), R.id.analytics_range) {
-            choose(R.string.analytics, ReportPeriod.entries.map(::periodLabel)) { i ->
-                model.reportPeriod = ReportPeriod.entries[i]
-                model.reportOffset = 0
-                redraw(resetScroll = false)
+        filters.addView(habitBtn, LinearLayout.LayoutParams(-1, -2))
+
+        val periodTrack = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundResource(R.drawable.bg_segmented_track)
+            val pad = filters.dp(4)
+            setPadding(pad, pad, pad, pad)
+        }
+        ReportPeriod.entries.forEachIndexed { index, period ->
+            val isSelected = period == range
+            val segBtn = MaterialButton(activity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                if (isSelected) id = R.id.analytics_range
+                text = periodLabel(period)
+                setAllCaps(false)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                textSize = 13f
+                insetTop = 0
+                insetBottom = 0
+                setPadding(filters.dp(6), 0, filters.dp(6), 0)
+                minHeight = filters.dp(48)
+                cornerRadius = filters.dp(8)
+                strokeWidth = 0
+                elevation = 0f
+                stateListAnimator = null
+                backgroundTintList = ColorStateList.valueOf(
+                    activity.getColor(if (isSelected) R.color.app_primary else android.R.color.transparent)
+                )
+                setTextColor(activity.getColor(if (isSelected) R.color.app_on_primary else R.color.app_muted))
+                setTypeface(typeface, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                this.isSelected = isSelected
+                setOnClickListener {
+                    if (period != range) {
+                        model.reportPeriod = period
+                        model.reportOffset = 0
+                        redraw(resetScroll = false)
+                    } else {
+                        choose(R.string.analytics, ReportPeriod.entries.map(::periodLabel)) { i ->
+                            model.reportPeriod = ReportPeriod.entries[i]
+                            model.reportOffset = 0
+                            redraw(resetScroll = false)
+                        }
+                    }
+                }
             }
+            periodTrack.addView(segBtn, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (index < ReportPeriod.entries.lastIndex) marginEnd = filters.dp(4)
+            })
         }
-        filterRow.addView(habitBtn, LinearLayout.LayoutParams(0, -2, 1.4f).apply { marginEnd = filters.dp(8) })
-        filterRow.addView(rangeBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        filters.addView(periodTrack, LinearLayout.LayoutParams(-1, -2).apply { topMargin = filters.dp(8) })
 
         val navRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -240,32 +283,28 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
         headerRow.addView(completionBadge, LinearLayout.LayoutParams(-2, -2).apply { topMargin = stats.dp(8) })
         stats.addView(headerRow)
 
-        // 2-Column KPI Bento Grid
+        // Responsive Equal-Width KPI Grid (2x2 on compact, 4x1 on wide)
         data class KpiSpec(val label: String, val value: String, val sub: String, val icon: Int, val color: Int, val soft: Int)
         val kpis = listOf(
-            KpiSpec(string(R.string.analytics_kpi_done), "${totals.completed}/${totals.scheduled}", string(R.string.report_counts, totals.completed, totals.scheduled, totals.missed), R.drawable.ic_check_filled, R.color.accent_teal, R.color.accent_teal_soft),
+            KpiSpec(string(R.string.analytics_kpi_done), "${totals.completed}/${totals.scheduled}", string(R.string.report_counts, totals.completed, totals.scheduled, totals.missed), R.drawable.ic_check_filled, R.color.app_success, R.color.app_success_soft),
             KpiSpec(string(R.string.analytics_kpi_focus), percent(totals.focus), "${number(totals.points)} / ${number(totals.possible)} pts", R.drawable.ic_zap, R.color.accent_indigo, R.color.accent_indigo_soft),
-            KpiSpec(string(R.string.analytics_kpi_streak), "${report.currentStreak}d", "Longest ${report.longestStreak}d", R.drawable.ic_flame, R.color.app_primary, R.color.app_primary_soft),
-            KpiSpec(string(R.string.analytics_kpi_overall), percent(lifetime.rate), "${lifetime.completed} lifetime · ${number(lifetime.points)} pts", R.drawable.ic_trophy, R.color.accent_coral, R.color.app_error_soft)
+            KpiSpec(string(R.string.analytics_kpi_streak), "${report.currentStreak}d", "Longest ${report.longestStreak}d", R.drawable.ic_flame, R.color.app_warning, R.color.app_warning_soft),
+            KpiSpec(string(R.string.analytics_kpi_overall), percent(lifetime.rate), "${lifetime.completed} lifetime · ${number(lifetime.points)} pts", R.drawable.ic_trophy, R.color.app_primary, R.color.app_primary_soft)
         )
-        for (pair in kpis.chunked(2)) {
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((index, kpi) in pair.withIndex()) {
-                val tile = activity.makeStatTile(kpi.label, kpi.value, kpi.sub, kpi.icon, kpi.color, kpi.soft)
-                val lp = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    if (index == 0) marginEnd = stats.dp(8)
-                }
-                row.addView(tile, lp)
-            }
-            stats.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = stats.dp(10) })
+        val kpiTiles = kpis.map { kpi ->
+            activity.makeStatTile(kpi.label, kpi.value, kpi.sub, kpi.icon, kpi.color, kpi.soft)
         }
+        stats.addView(
+            activity.makeEqualKpiGrid(kpiTiles, gapDp = 8),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = stats.dp(12) }
+        )
 
         // Comparisons Box
         val compBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(stats.dp(12), stats.dp(12), stats.dp(12), stats.dp(8))
             background = GradientDrawable().apply {
-                cornerRadius = stats.dp(14).toFloat()
+                cornerRadius = stats.dp(12).toFloat()
                 setColor(activity.getColor(R.color.app_surface_elevated))
                 setStroke(stats.dp(1), activity.getColor(R.color.app_outline))
             }
@@ -672,10 +711,10 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
             id = viewId
             text = label
             setAllCaps(false)
-            cornerRadius = activity.dpPx(14)
+            cornerRadius = activity.dpPx(10)
             minHeight = activity.dpPx(48)
             strokeColor = ColorStateList.valueOf(activity.getColor(R.color.app_outline_strong))
-            backgroundTintList = ColorStateList.valueOf(activity.getColor(R.color.app_surface_elevated))
+            backgroundTintList = ColorStateList.valueOf(activity.getColor(R.color.app_surface))
             setTextColor(activity.getColor(R.color.app_text))
             setOnClickListener { click() }
         }
@@ -685,7 +724,7 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
             id = viewId
             text = label
             setAllCaps(false)
-            cornerRadius = activity.dpPx(14)
+            cornerRadius = activity.dpPx(10)
             minHeight = activity.dpPx(48)
             strokeColor = ColorStateList.valueOf(activity.getColor(R.color.app_primary_border))
             backgroundTintList = ColorStateList.valueOf(activity.getColor(R.color.app_primary_soft))
@@ -697,7 +736,7 @@ private class ProgressScreen(private val activity: MainActivity, val binding: Sc
         MaterialButton(activity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             text = label
             setAllCaps(false)
-            cornerRadius = activity.dpPx(14)
+            cornerRadius = activity.dpPx(10)
             minHeight = activity.dpPx(48)
             strokeColor = ColorStateList.valueOf(activity.getColor(R.color.app_error))
             backgroundTintList = ColorStateList.valueOf(activity.getColor(R.color.app_error_soft))
@@ -723,14 +762,14 @@ private data class TargetRow(
 
 private fun LinearLayout.card(accent: Boolean = false, hero: Boolean = false): LinearLayout {
     val shell = MaterialCardView(context).apply {
-        radius = dp(if (hero) 24 else 20).toFloat()
+        radius = dp(if (hero) 16 else 14).toFloat()
         cardElevation = 0f
         strokeWidth = dp(1)
         strokeColor = context.getColor(if (accent) R.color.app_primary_border else R.color.app_outline)
         setCardBackgroundColor(context.getColor(if (accent) R.color.app_primary_soft else R.color.app_surface))
     }
-    addView(shell, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-    val padding = dp(18)
+    addView(shell, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+    val padding = dp(16)
     return LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(padding, padding, padding, padding)
@@ -756,7 +795,7 @@ private fun LinearLayout.action(label: String, viewId: Int = View.NO_ID, click: 
         id = viewId
         text = label
         setAllCaps(false)
-        cornerRadius = dp(14)
+        cornerRadius = dp(10)
         minHeight = dp(48)
         backgroundTintList = ColorStateList.valueOf(context.getColor(R.color.app_primary))
         setTextColor(context.getColor(R.color.app_on_primary))

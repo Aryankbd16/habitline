@@ -6,7 +6,7 @@ export async function api(path, { method = 'GET', body, sameOrigin = false } = {
     method,
     headers: { 'X-Habitline-Request': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  }).catch(() => { throw new Error('Could not reach the Habitline server. Check the connection and try again.') })
+  }).catch(() => { throw Object.assign(new Error('Could not reach the Habitline server. Check the connection and try again.'), { network: true }) })
   if (response.status === 204) return null
   const payload = await response.json().catch(() => null)
   if (!response.ok) throw Object.assign(new Error(payload?.error || 'The local database could not complete that request.'), { status: response.status })

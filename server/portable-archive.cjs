@@ -313,5 +313,5 @@ function normalized(value) {
   return value
 }
 const equivalent = (a, b) => JSON.stringify(normalized(a)) === JSON.stringify(normalized(b))
-module.exports = { validReminderTimes, LIMIT, MAX_LINE, MAX_ROWS, AWARDS, TYPES, counts, pack, unpack, readArchive, zip, hash, key, logicalKey,
+module.exports = { validReminderTimes, validEvolution, LIMIT, MAX_LINE, MAX_ROWS, AWARDS, TYPES, counts, pack, unpack, readArchive, zip, hash, key, logicalKey,
   validate, validateRecord, validateRecords, normalized, equivalent, fail, originOf, parseStrictJson: json }

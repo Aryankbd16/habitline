@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
-import { Link, useOutletContext } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useHabits } from '../context/HabitsContext'
 import { useToday } from '../lib/useToday'
-import { isHabitScheduledOn } from '../lib/schedule'
-import { summarizeDay } from '../lib/calculations'
+import { isHabitScheduledOn, targetProgress } from '../lib/schedule'
+import { summarizeDay, periodProgress } from '../lib/calculations'
+import { calendarPeriod } from '../lib/progress'
+import { deviceDb } from '../lib/deviceStore'
 import { buildDashboardSections, dashboardConfig } from '../lib/personalization'
 import HabitCard from '../components/HabitCard'
 import ProgressRing from '../components/ProgressRing'
@@ -22,11 +24,14 @@ function greeting() {
 
 export default function Dashboard() {
   const { user } = useAuth()
-  const { habits, activeHabits, completions, relationships } = useHabits()
+  const { habits, activeHabits, completions, relationships, goals, rewards, setCompletion } = useHabits()
   const { openAddHabit } = useOutletContext()
   const today = useToday()
   const [editingHabit, setEditingHabit] = useState(null)
   const [relationshipHabit, setRelationshipHabit] = useState(null)
+  const [query, setQuery] = useSearchParams()
+  const [reminderStatus, setReminderStatus] = useState('')
+  const handledReminder = useRef(null)
 
   const scheduledToday = useMemo(
     () => activeHabits.filter((h) => isHabitScheduledOn(h, today)),
@@ -43,8 +48,39 @@ export default function Dashboard() {
     }
     return map
   }, [completions])
+  useEffect(() => {
+    const token = query.get('reminder')
+    if (!token || handledReminder.current === token) return
+    handledReminder.current = token
+    async function completeFromReminder() {
+      try {
+        const action = await deviceDb.reminderActions.get(token)
+        const habit = scheduledToday.find(({ id }) => id === action?.habitId)
+        if (!action || action.account !== user?.id || action.date !== today || !habit) {
+          setReminderStatus('This reminder has expired or the habit is unavailable.')
+          return
+        }
+        const dates = completionDatesByHabit.get(habit.id) ?? new Set()
+        if (dates.has(today) || targetProgress(habit, dates, today)?.achieved) {
+          setReminderStatus('The habit is already complete for this reminder.')
+        } else {
+          await setCompletion(habit.id, today, true)
+        }
+        await deviceDb.reminderActions.delete(token)
+      } catch (error) {
+        setReminderStatus(error.message)
+      } finally {
+        if (new URLSearchParams(window.location.search).get('reminder') === token) setQuery({}, { replace: true })
+      }
+    }
+    completeFromReminder()
+  }, [query, setQuery, user?.id, today, scheduledToday, completionDatesByHabit, setCompletion])
 
-  const { completion: habitCompletionPct, focus: score, earned, possible } = daily
+  const week = periodProgress(habits, completions, calendarPeriod(today, 'week'))
+  const month = periodProgress(habits, completions, calendarPeriod(today, 'month'))
+  const activeGoals = goals.filter((goal) => !goal.reachedOn && !goal.archivedOn && (!goal.targetDate || goal.targetDate >= today))
+
+  const { completion: habitCompletionPct, focus: score, earned, scheduledEarned, possible } = daily
   const firstName = user?.fullName?.split(' ')[0] || 'Friend'
   const personalization = dashboardConfig(user?.onboarding)
   const sections = useMemo(
@@ -80,6 +116,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-8 animate-rise">
+      {reminderStatus && <p role="status">{reminderStatus}</p>}
       {/* Header Greeting Banner */}
       <div className="relative overflow-hidden rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-6 sm:p-8 shadow-sm">
         {/* Subtle decorative glow */}
@@ -139,11 +176,21 @@ export default function Dashboard() {
         <StatCard
           icon={Zap}
           label="Points Earned"
-          value={`${earned}/${possible}`}
-          sub="today's earned score"
+          value={earned}
+          sub="points from today's completions"
           mono
         />
       </div>
+
+      <section aria-label="Progress summary" className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-2 text-sm">
+        <p>Scheduled completions · {week.completed}/{week.scheduled} this week · {month.completed}/{month.scheduled} this month</p>
+        {rewards && <Link className="underline" to="/progress">Level {rewards.level} · {rewards.xp} XP</Link>}
+        {activeGoals.length > 0 && <div>
+          <Link className="font-bold underline" to="/goals">Active goals</Link>
+          <ul>{activeGoals.slice(0, 3).map((goal) => <li key={goal.id}>{goal.title} · {goal.completed}/{goal.target}</li>)}</ul>
+        </div>}
+        <Link className="block underline" to="/calendar">Monthly completion calendar</Link>
+      </section>
 
       {/* Focus Score Banner */}
       <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-6 sm:p-7 flex flex-col sm:flex-row items-center gap-6 shadow-xs card-hover">
@@ -159,8 +206,8 @@ export default function Dashboard() {
           </div>
           <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
             Calculated based on habit point weighting. You have earned{' '}
-            <strong className="text-[var(--text-main)] font-mono-num font-bold">{earned}</strong> out of{' '}
-            <strong className="text-[var(--text-main)] font-mono-num font-bold">{possible}</strong> total potential points today.
+            <strong className="text-[var(--text-main)] font-mono-num font-bold">{scheduledEarned}</strong> out of{' '}
+            <strong className="text-[var(--text-main)] font-mono-num font-bold">{possible}</strong> points from today's scheduled habits.
           </p>
         </div>
       </div>

@@ -1,10 +1,12 @@
 package com.habitline.ui
 
 import android.app.TimePickerDialog
+import android.content.res.ColorStateList
 import android.text.format.DateFormat
 import android.widget.LinearLayout
 import androidx.core.view.doOnDetach
 import androidx.core.view.isVisible
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.habitline.R
 import com.habitline.data.ReminderSettings
@@ -65,18 +67,38 @@ internal fun MainActivity.reminderScreen(): ScreenRenderer {
             }, initial.hour, initial.minute, DateFormat.is24HourFormat(this)).show()
         }
         values.forEachIndexed { index, slot ->
-            val row = LinearLayout(this)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
             val label = slot.format(formatter)
-            row.addView(android.widget.Button(this).apply {
+            val timeBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                 if (index == 0) this.id = R.id.reminder_time
                 text = getString(R.string.reminder_time_display, label)
+                setAllCaps(false)
+                cornerRadius = dp(10)
+                minHeight = dp(48)
+                strokeColor = ColorStateList.valueOf(getColor(R.color.app_outline_strong))
+                backgroundTintList = ColorStateList.valueOf(getColor(R.color.app_surface))
+                setTextColor(getColor(R.color.app_text))
                 setOnClickListener { pick(slot) }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (values.size > 1) row.addView(android.widget.Button(this).apply {
-                text = getString(R.string.remove_time, label)
-                setOnClickListener { updateTimes(values - slot); renderTimes() }
+            }
+            row.addView(timeBtn, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (values.size > 1) marginEnd = row.dp(8)
             })
-            binding.timeRows.addView(row)
+            if (values.size > 1) {
+                val removeBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = getString(R.string.remove_time, label)
+                    setAllCaps(false)
+                    cornerRadius = dp(10)
+                    minHeight = dp(48)
+                    strokeColor = ColorStateList.valueOf(getColor(R.color.app_error))
+                    backgroundTintList = ColorStateList.valueOf(getColor(R.color.app_error_soft))
+                    setTextColor(getColor(R.color.app_error))
+                    setOnClickListener { updateTimes(values - slot); renderTimes() }
+                }
+                row.addView(removeBtn, LinearLayout.LayoutParams(-2, -2))
+            }
+            binding.timeRows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = row.dp(8) })
         }
         binding.addTime.isEnabled = values.size < 10
         binding.addTime.setOnClickListener { pick(null) }

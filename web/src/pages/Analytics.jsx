@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line, Legend } from 'recharts'
 import { useHabits } from '../context/HabitsContext'
 import { useAuth } from '../context/AuthContext'
@@ -8,6 +8,8 @@ import { calendarPeriod, comparisonDates, createProgress } from '../lib/progress
 import { buildInsights } from '../lib/insights'
 import { dashboardConfig, sectionRank } from '../lib/personalization'
 import ContributionGrid from '../components/ContributionGrid'
+import MonthCalendar from '../components/MonthCalendar'
+import HabitTargetHistory from '../components/HabitTargetHistory'
 import { Activity } from 'lucide-react'
 
 const panel = 'rounded-3xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 sm:p-7 shadow-xs'
@@ -34,7 +36,10 @@ export default function Analytics() {
   const { user } = useAuth()
   const today = useToday()
   const [query, setQuery] = useSearchParams()
-  const habitId = habits.some(({ id }) => id === query.get('habit')) ? query.get('habit') : ''
+  const navigate = useNavigate()
+  const reminderAccount = query.get('reminderAccount')
+  const habitId = (!reminderAccount || reminderAccount === user?.id) &&
+    habits.some(({ id }) => id === query.get('habit')) ? query.get('habit') : ''
   const [unit, setUnit] = useState('week')
   const [offset, setOffset] = useState(0)
   const progress = useMemo(() => createProgress(habits, completions, today), [habits, completions, today])
@@ -43,6 +48,8 @@ export default function Analytics() {
   const selected = habits.find(({ id }) => id === habitId)
   const dates = calendarPeriod(today, unit === 'lifetime' ? 'month' : unit, offset)
   const period = unit === 'lifetime' ? progress.lifetime(habitId) : progress.period(dates, habitId)
+  const target = selected && progress.target(selected, unit === 'lifetime' ? today : dates.at(-1) ?? today)
+  const selectedMarks = useMemo(() => new Set(completions.filter((record) => record.habitId === habitId).map(({ date }) => date)), [completions, habitId])
   const overall = progress.lifetime(habitId)
   const [comparisonCurrent, comparisonPrevious] = comparisonDates(today, unit === 'lifetime' ? 'month' : unit, offset)
   const comparisons = Object.fromEntries(
@@ -150,6 +157,18 @@ export default function Analytics() {
         )}
       </div>
 
+      {selected && <>
+        <HabitTargetHistory key={selected.id} habit={selected} completions={completions} today={today} />
+        <section aria-label="Habit completion calendar" className={panel}>
+          {target && <p className="mb-4 text-sm">{target.completed} of {target.target} this {target.period} · {target.achieved
+            ? 'Target met' : target.remaining + ' remaining'} · Period ends {target.end}</p>}
+          <div className="max-w-sm">
+            <MonthCalendar dayStatus={(date) => selectedMarks.has(date) ? 'completed' : 'none'}
+              onSelectDate={(date) => navigate('/calendar?' + new URLSearchParams({ date, habit: selected.id }))} />
+          </div>
+        </section>
+      </>}
+
       {/* Progress Summary Section */}
       <section className={panel} aria-label="Progress summary">
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border-color)] pb-4 mb-5 flex-wrap">
@@ -162,6 +181,7 @@ export default function Analytics() {
         <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 text-sm">
           {[
             ['Completion rate', rate(period.rate)],
+            ['Completions logged', period.logged],
             ['Scheduled', period.scheduled],
             ['Completed', period.completed],
             ['Missed', period.missed],
@@ -318,8 +338,8 @@ export default function Analytics() {
         </p>
         <ContributionGrid
           intensityFor={(date) => {
-            const value = progress.period([date], habitId).rate
-            return !value ? 0 : value < 50 ? 1 : value < 100 ? 2 : 3
+            const { rate: value, logged } = progress.period([date], habitId)
+            return !value ? (logged ? (habitId ? 3 : 1) : 0) : value < 50 ? 1 : value < 100 ? 2 : 3
           }}
         />
       </section>
