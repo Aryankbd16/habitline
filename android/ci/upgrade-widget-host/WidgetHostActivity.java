@@ -26,8 +26,9 @@ public final class WidgetHostActivity extends Activity {
         AppWidgetManager widgets = AppWidgetManager.getInstance(this);
         int existing = getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0);
         if (existing != 0) {
+            // AppWidgetHost must be listening before createView() attaches the
+            // provider's RemoteViews. Defer rendering until onStart().
             widgetId = existing;
-            showWidget();
             return;
         }
         boolean today = getIntent().getBooleanExtra("todayWidget", false);
@@ -52,6 +53,9 @@ public final class WidgetHostActivity extends Activity {
     protected void onStart() {
         super.onStart();
         host.startListening();
+        if (getIntent().hasExtra(AppWidgetManager.EXTRA_APPWIDGET_ID)) {
+            showWidget();
+        }
     }
 
     @Override
