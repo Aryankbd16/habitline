@@ -1,5 +1,7 @@
 # Habitline
 
+See the [Project Master Summary](docs/PROJECT_MASTER_SUMMARY.md) for architecture, setup, verification and development handover.
+
 Habitline has a React and Vite web app backed by a local Express and SQLite API. The Kotlin Android companion and home-screen widget store their own habits on-device. See the [Stage 2 baseline audit](STAGE2-AUDIT.md) for the status before implementation.
 
 ## Run the web app
