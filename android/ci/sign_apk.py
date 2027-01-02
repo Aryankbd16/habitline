@@ -130,7 +130,7 @@ def sign(target, entry, probe=False):
     baseline = None if probe else previous_release(entry, code)
     production_baselines = ()
     if target == "production" and not probe:
-        require(version == "1.9-smart-habits", "Unexpected Production candidate version")
+        require(version == "2.0", "Unexpected Production candidate version")
         production_baselines = production_upgrade_baselines(entry, code)
     if baseline is not None:
         check_published_versions(target, baseline)
