@@ -141,11 +141,11 @@ def published_baseline(target, baseline):
 def production_upgrade_baselines(entry, candidate_code):
     published = previous_release(entry, candidate_code)
     tested = entry.get("signedUpgradeBaseline", {})
-    require(isinstance(tested, dict) and entry["package"] == "com.habitline" and candidate_code == 11 and
-            published["versionCode"] == 9 and published["versionName"] == "1.7-reminders" and
+    require(isinstance(tested, dict) and entry["package"] == "com.habitline" and candidate_code == 12 and
+            published["versionCode"] == 11 and published["versionName"] == "1.9-smart-habits" and
             "signerTransition" not in published and tested.get("package") == entry["package"] and
             tested.get("versionCode") == 10 and tested.get("versionName") == "1.8-evolution",
-            "Unsupported Production upgrade set: expected codes 9 and 10 to code 11")
+            "Unsupported Production upgrade set: expected codes 10 and 11 to code 12")
     for key, pattern in (("commit", r"[0-9a-f]{40}"), ("apkSHA256", r"[0-9a-f]{64}"),
                          ("run", r"[1-9][0-9]*"), ("artifactId", r"[1-9][0-9]*")):
         require(re.fullmatch(pattern, tested.get(key, "")), "Invalid signed baseline " + key)
