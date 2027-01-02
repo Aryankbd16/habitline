@@ -117,9 +117,9 @@ class SigningPolicy(unittest.TestCase):
         self.assertEqual([published["versionCode"], tested["versionCode"]], [11, 10])
         for entry, code in (
             (self.entry, 11), (self.entry, 13),
-            (dict(self.entry, lastDistribution=tested), 11),
-            (dict(self.entry, signedUpgradeBaseline=dict(tested, versionCode=9)), 11),
-            (dict(self.entry, signedUpgradeBaseline=dict(tested, apkSHA256="malformed")), 11),
+            (dict(self.entry, lastDistribution=tested), 12),
+            (dict(self.entry, signedUpgradeBaseline=dict(tested, versionCode=9)), 12),
+            (dict(self.entry, signedUpgradeBaseline=dict(tested, apkSHA256="malformed")), 12),
         ):
             with self.subTest(code=code, entry=entry), self.assertRaises(ValueError):
                 evidence.production_upgrade_baselines(entry, code)
