@@ -113,10 +113,10 @@ class SigningPolicy(unittest.TestCase):
             evidence.check_published_versions("production", {"versionCode": 7})
 
     def test_production_upgrade_requires_both_distinct_baselines(self):
-        published, tested = evidence.production_upgrade_baselines(self.entry, 11)
-        self.assertEqual([published["versionCode"], tested["versionCode"]], [9, 10])
+        published, tested = evidence.production_upgrade_baselines(self.entry, 12)
+        self.assertEqual([published["versionCode"], tested["versionCode"]], [11, 10])
         for entry, code in (
-            (self.entry, 10), (self.entry, 12),
+            (self.entry, 11), (self.entry, 13),
             (dict(self.entry, lastDistribution=tested), 11),
             (dict(self.entry, signedUpgradeBaseline=dict(tested, versionCode=9)), 11),
             (dict(self.entry, signedUpgradeBaseline=dict(tested, apkSHA256="malformed")), 11),
@@ -210,8 +210,8 @@ class SigningPolicy(unittest.TestCase):
         ])
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "outputs"
-            env = dict(ANDROID_HOME=folder, RUNNER_TEMP=folder, EXPECTED_CODE="11",
-                       EXPECTED_VERSION="1.9-smart-habits", KEY_ALIAS=self.entry["key"], GITHUB_OUTPUT=str(output))
+            env = dict(ANDROID_HOME=folder, RUNNER_TEMP=folder, EXPECTED_CODE="12",
+                       EXPECTED_VERSION="2.0", KEY_ALIAS=self.entry["key"], GITHUB_OUTPUT=str(output))
             with patch("release_evidence.approved_environment"), patch("release_evidence.evidence"), \
                     patch("release_evidence.check_published_versions"), patch.dict(os.environ, env), \
                     patch.object(gate, "credentials", return_value=b"fixture"), \
