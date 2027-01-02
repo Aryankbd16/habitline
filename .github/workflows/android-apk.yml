@@ -433,7 +433,7 @@ jobs:
           GH_TOKEN: ${{ secrets.SIGNING_AUDIT_READ_TOKEN || github.token }}
         run: python3 android/ci/sign_apk.py production ${{ inputs.verify_production_credentials && '--probe' || '' }}
 
-      - name: Validate both signed Production upgrades on separate API 34 emulators
+      - name: Validate signed code 10 and code 11 upgrades to code 12 on separate API 34 emulators
         id: production_upgrade
         if: steps.signed.outputs.signed_apk == 'true'
         env:
