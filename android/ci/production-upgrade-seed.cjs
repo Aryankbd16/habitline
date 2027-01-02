@@ -2,7 +2,7 @@ const fs = require('node:fs')
 const { pack } = require('../../server/portable-archive.cjs')
 
 const mode = process.argv[3]
-if (!['9', '10', 'flexible'].includes(mode)) throw new Error('Expected baseline 9, baseline 10, or flexible')
+if (!['9', '10', '11', 'flexible'].includes(mode)) throw new Error('Expected baseline 9, baseline 10, baseline 11, or flexible')
 const habit = 'upgrade-history'
 const history = [
   { day: '2021-04-02', from: '2021-04-01', points: 3 },
@@ -23,7 +23,7 @@ const rows = [{
   },
 }]
 const historyHabit = rows[0].data
-if (mode === '10') {
+if (mode === '10' || mode === '11') {
   historyHabit.evolution = history.map(({ from }, index) => ({
     id: 'upgrade-evolution-' + index, from, name: 'Read', quantity: String(10 * (index + 1)),
     unit: 'pages', note: index ? 'Increased the target' : '',
@@ -47,7 +47,7 @@ rows.push({ type: 'goal', data: { ...target, id: 'upgrade-goal', createdAt: at(t
 for (const [index, { day, points }] of history.entries()) {
   const id = 'upgrade-completion-' + day
   rows.push({ type: 'completion', data: { id, habit, day, at: at(day), points, xp: 10,
-    ...(mode === '10' && { targetVersion: historyHabit.evolution[index].id }) } },
+    ...((mode === '10' || mode === '11') && { targetVersion: historyHabit.evolution[index].id }) } },
     { type: 'xp', data: { completion: id, habit, day, kind: 'award', amount: 10, at: at(day) } })
 }
 const source = {
