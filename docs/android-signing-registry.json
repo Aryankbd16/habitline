@@ -11,11 +11,11 @@
     "migration": "Permanent line begins at code 8. Legacy debug installations require a separate migration.",
     "lastDistribution": {
       "package": "com.habitline",
-      "versionName": "1.7-reminders",
-      "versionCode": 9,
-      "run": "50308549556",
-      "artifact": "habitline-production-1.7-reminders-code9-50308549556-1",
-      "apkSHA256": "93301f99d1198233bb275b9c5259d45dceee25da695e552909618fc919ab8a0d"
+      "versionName": "1.9-smart-habits",
+      "versionCode": 11,
+      "run": "52273979917",
+      "artifact": "habitline-production-1.9-smart-habits-code11-52273979917-1",
+      "apkSHA256": "94641ed82bf6b3fa1461178ced9e7cea1d9e08dab1bf28c49e48366590ce441c"
     },
     "signedUpgradeBaseline": {
       "package": "com.habitline",
